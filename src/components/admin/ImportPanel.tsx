@@ -80,6 +80,87 @@ function pick(row: Record<string, unknown>, keys: string[]): string {
   return "";
 }
 
+/** Trim + collapse internal whitespace/newlines, e.g. " اسم الطالب\n" -> "اسم الطالب". */
+function normalizeHeaderName(h: string): string {
+  return h.replace(/\s+/g, " ").trim();
+}
+
+function normalizeRowHeaders(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    out[normalizeHeaderName(k)] = v;
+  }
+  return out;
+}
+
+// Some Google Form exports title the student-name column the same as
+// (or a numbered duplicate of) the photo-upload question — e.g. "4x6
+// صورة شخصية 2" — instead of "اسم الطالب". Any column whose header
+// starts with this prefix is a candidate for either the photo or the
+// name, disambiguated below by whether its value looks like a URL.
+const PHOTO_OR_NAME_HEADER_PREFIX = "4x6 صورة شخصية";
+
+function photoOrNameCandidates(row: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const k of Object.keys(row)) {
+    if (!k.startsWith(PHOTO_OR_NAME_HEADER_PREFIX)) continue;
+    const v = row[k];
+    if (v === undefined || v === null) continue;
+    const s = String(v).trim();
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+const isUrlValue = (s: string) => /^https?:\/\//i.test(s);
+const isPurelyNumericValue = (s: string) => /^\d+(\.\d+)?$/.test(s);
+
+/**
+ * The student's name, with a fallback for sheets that mislabel the
+ * name column under the photo question's own header (see above). Used
+ * both to decide whether a row has a name at all, and as the row's
+ * actual full_name — so both places agree on what "the name" is.
+ */
+function resolveName(row: Record<string, unknown>): string {
+  const direct = pick(row, ["اسم الطالب", "Name", "Full Name"]);
+  if (direct) return direct;
+  const candidate = photoOrNameCandidates(row).find(
+    (s) => !isUrlValue(s) && !isPurelyNumericValue(s),
+  );
+  return candidate ?? "";
+}
+
+/**
+ * The student's photo URL — prefers whichever "4x6 صورة شخصية..."
+ * column actually holds a URL, so a sheet with the photo and name
+ * columns swapped or duplicated still resolves both correctly.
+ */
+function resolvePhoto(row: Record<string, unknown>): string {
+  const candidates = photoOrNameCandidates(row);
+  const urlCandidate = candidates.find(isUrlValue);
+  if (urlCandidate) return urlCandidate;
+  const viaOtherHeaders = pick(row, ["Photo URL", "photo_url"]);
+  if (viaOtherHeaders) return viaOtherHeaders;
+  return candidates[0] ?? "";
+}
+
+// What onFile tells the user when nothing parsed, so a wrong/renamed
+// header is obvious instead of a bare "No valid rows found".
+const EXPECTED_HEADERS = ["اسم الطالب", "رقم الطالب", "4x6 صورة شخصية", "الخط"];
+
+function buildNoValidRowsMessage(headers: string[]): string {
+  const normalized = headers.map(normalizeHeaderName).filter(Boolean);
+  const missing = EXPECTED_HEADERS.filter(
+    (expected) => !normalized.some((h) => h === expected || h.includes(expected)),
+  );
+  const shown = normalized.slice(0, 8);
+  const foundText = shown.length > 0 ? shown.join(", ") : "none";
+  const suffix = normalized.length > shown.length ? ", ..." : "";
+  return missing.length > 0
+    ? `No valid rows found. Missing: ${missing.join(", ")}. Found: ${foundText}${suffix}.`
+    : `No valid rows found. Found: ${foundText}${suffix}.`;
+}
+
 // Keywords anywhere in a row's cell values mean "don't import this
 // student" — works for CSV and Excel alike, since it only looks at
 // values, never styling.
@@ -138,6 +219,20 @@ function sheetRowHasRedFill(sheet: XLSX.WorkSheet, rowIndex: number, colCount: n
   return redCount >= 4 && redCount / populatedCount >= 0.5;
 }
 
+// A sheet exported by Google Sheets' "Download as Excel" can leave a
+// stray tab full of its own internal `=IFERROR(__xludf...)` cache
+// formulas (used to re-evaluate custom functions) instead of real
+// roster data — skip it rather than trying to parse it as a roster.
+function sheetIsXludfPlaceholder(sheet: XLSX.WorkSheet): boolean {
+  for (const addr of Object.keys(sheet)) {
+    if (addr.startsWith("!")) continue;
+    const cell = sheet[addr] as XLSX.CellObject | undefined;
+    const formula = cell?.f;
+    if (typeof formula === "string" && /^IFERROR\(__xludf/i.test(formula.trim())) return true;
+  }
+  return false;
+}
+
 function rowsToParsed(
   data: Record<string, unknown>[],
   isRowSkipped?: (originalIndex: number) => boolean,
@@ -145,14 +240,15 @@ function rowsToParsed(
   let skippedCount = 0;
   const parsed: ParsedRow[] = [];
 
-  data.forEach((r, originalIndex) => {
-    if (!pick(r, ["اسم الطالب", "Name", "Full Name"])) return;
+  data.forEach((rawRow, originalIndex) => {
+    const r = normalizeRowHeaders(rawRow);
+    const name = resolveName(r);
+    if (!name) return;
     if (rowMatchesRefundKeyword(r) || (isRowSkipped?.(originalIndex) ?? false)) {
       skippedCount++;
       return;
     }
 
-    const name = pick(r, ["اسم الطالب", "Name", "Full Name"]);
     const phone = pick(r, ["رقم الطالب", "WhatsApp Number", "Phone"]);
     const rawRoute = pick(r, ["الخط", "Route"]);
     const planRaw = pick(r, ["برجاء الاختيار من الآتي", "برجاء", "Subscription Type"]);
@@ -171,7 +267,7 @@ function rowsToParsed(
       full_name: name,
       phone,
       route: canonicalRoute,
-      photo_url: normalizePhotoUrl(pick(r, ["4x6 صورة شخصية", "Photo URL", "photo_url"])),
+      photo_url: normalizePhotoUrl(resolvePhoto(r)),
       pickup_stop: routeStop || pick(r, ["برجاء كتابة نقطة الركوب", "Pickup Stop"]),
       subscription_type: plan.subscription_type,
       payment_status: plan.payment_status,
@@ -205,28 +301,44 @@ export function ImportPanel() {
     if (isExcel) {
       const buf = await file.arrayBuffer();
       const workbook = XLSX.read(buf, { type: "array", cellStyles: true });
-      const sheetName = workbook.SheetNames[0];
-      const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
-      if (!sheet) {
+      if (workbook.SheetNames.length === 0) {
         toast.error("Could not read a sheet from this file.");
         return;
       }
-      // blankrows:true keeps data[i] aligned 1:1 with the sheet's
-      // actual (i+1)-th data row (row 0 is the header) — needed so
-      // the red-fill lookup below checks the right row.
-      const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-        defval: "",
-        blankrows: true,
-      });
-      const range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
-      const colCount = range ? range.e.c + 1 : 0;
-      const { parsed, skippedCount } = rowsToParsed(data, (i) =>
-        sheetRowHasRedFill(sheet, i + 1, colCount),
-      );
+
+      let parsed: ParsedRow[] = [];
+      let skippedCount = 0;
+      let headersSeen: string[] = [];
+
+      // The roster data isn't always on the first sheet (e.g. a sheet
+      // genuinely has its header wrong, or an earlier tab is a Google
+      // Sheets formula-cache placeholder) — try each sheet in order
+      // and use the first one that actually yields rows.
+      for (const sheetName of workbook.SheetNames) {
+        const sheet = workbook.Sheets[sheetName];
+        if (!sheet || sheetIsXludfPlaceholder(sheet)) continue;
+        // blankrows:true keeps data[i] aligned 1:1 with the sheet's
+        // actual (i+1)-th data row (row 0 is the header) — needed so
+        // the red-fill lookup below checks the right row.
+        const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+          defval: "",
+          blankrows: true,
+        });
+        if (headersSeen.length === 0 && data.length > 0) {
+          headersSeen = Object.keys(data[0]!);
+        }
+        const range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
+        const colCount = range ? range.e.c + 1 : 0;
+        const result = rowsToParsed(data, (i) => sheetRowHasRedFill(sheet, i + 1, colCount));
+        if (result.parsed.length > 0) {
+          parsed = result.parsed;
+          skippedCount = result.skippedCount;
+          break;
+        }
+      }
+
       if (parsed.length === 0) {
-        toast.error(
-          "No valid rows found. Expected columns: اسم الطالب, رقم الطالب, 4x6 صورة شخصية, الخط.",
-        );
+        toast.error(buildNoValidRowsMessage(headersSeen));
         return;
       }
       setRows(parsed);
@@ -244,9 +356,7 @@ export function ImportPanel() {
       complete: (res) => {
         const { parsed, skippedCount } = rowsToParsed(res.data);
         if (parsed.length === 0) {
-          toast.error(
-            "No valid rows found. Expected columns: اسم الطالب, رقم الطالب, 4x6 صورة شخصية, الخط.",
-          );
+          toast.error(buildNoValidRowsMessage(res.meta.fields ?? []));
           return;
         }
         setRows(parsed);

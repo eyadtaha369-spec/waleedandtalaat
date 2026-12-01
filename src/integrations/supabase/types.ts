@@ -510,21 +510,47 @@ export type Database = {
           is_active: boolean;
           is_friends_offer_active: boolean;
           created_at: string;
+          destination: string | null;
+          description: string | null;
+          departure_time: string | null;
+          return_time: string | null;
+          pickup_points: Json;
+          itinerary: Json;
+          includes: string[] | null;
+          excludes: string[] | null;
+          max_seats: number | null;
+          cover_image_url: string | null;
+          booking_deadline: string | null;
+          status: string;
         };
+        // slug is trigger-generated when omitted/''. is_active is a
+        // trigger-maintained mirror of status — it is deliberately
+        // absent here; the client must never write it.
         Insert: {
           id?: string;
-          slug: string;
+          slug?: string;
           title: string;
           subtitle?: string | null;
           trip_date: string;
           price_per_person: number;
-          friends_price: number;
+          friends_price?: number;
           friends_group_size?: number;
           payment_instructions?: string | null;
           terms?: string[];
-          is_active?: boolean;
           is_friends_offer_active?: boolean;
           created_at?: string;
+          destination?: string | null;
+          description?: string | null;
+          departure_time?: string | null;
+          return_time?: string | null;
+          pickup_points?: Json;
+          itinerary?: Json;
+          includes?: string[] | null;
+          excludes?: string[] | null;
+          max_seats?: number | null;
+          cover_image_url?: string | null;
+          booking_deadline?: string | null;
+          status?: string;
         };
         Update: {
           id?: string;
@@ -537,9 +563,20 @@ export type Database = {
           friends_group_size?: number;
           payment_instructions?: string | null;
           terms?: string[];
-          is_active?: boolean;
           is_friends_offer_active?: boolean;
           created_at?: string;
+          destination?: string | null;
+          description?: string | null;
+          departure_time?: string | null;
+          return_time?: string | null;
+          pickup_points?: Json;
+          itinerary?: Json;
+          includes?: string[] | null;
+          excludes?: string[] | null;
+          max_seats?: number | null;
+          cover_image_url?: string | null;
+          booking_deadline?: string | null;
+          status?: string;
         };
         Relationships: [];
       };
@@ -572,6 +609,7 @@ export type Database = {
           reviewed_by: string | null;
           reviewed_at: string | null;
           created_at: string;
+          pickup_point: string | null;
         };
         Insert: {
           id?: string;
@@ -586,6 +624,7 @@ export type Database = {
           reviewed_by?: string | null;
           reviewed_at?: string | null;
           created_at?: string;
+          pickup_point?: string | null;
         };
         Update: {
           id?: string;
@@ -600,6 +639,7 @@ export type Database = {
           reviewed_by?: string | null;
           reviewed_at?: string | null;
           created_at?: string;
+          pickup_point?: string | null;
         };
         Relationships: [];
       };
@@ -1233,11 +1273,24 @@ export type Database = {
           p_payment_method: string;
           p_receipt_path: string;
           p_passengers: Json;
+          p_pickup_point?: string | null;
         };
         Returns: Json;
       };
       review_trip_booking: {
         Args: { p_booking_id: string; p_status: string };
+        Returns: Json;
+      };
+      list_open_tourism_trips: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      get_open_tourism_trip: {
+        Args: { p_slug: string };
+        Returns: Json;
+      };
+      admin_list_tourism_trips: {
+        Args: Record<string, never>;
         Returns: Json;
       };
       get_trip_pass: {

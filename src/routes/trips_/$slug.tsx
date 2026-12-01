@@ -1,12 +1,13 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, Hourglass } from "lucide-react";
+import { CheckCircle2, Hourglass, MapPin, UserX } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useLanguage } from "@/hooks/useLanguage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
@@ -17,7 +18,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  CAIRO_TRIP_COVER,
   EGYPT_MOBILE_REGEX,
   LEAD_NAME_MIN_WORDS,
   OTHER_NAME_MIN_WORDS,
@@ -26,6 +26,7 @@ import {
   formatTripDate,
   normalizeDigits,
   wordCount,
+  type TourismTrip,
   type TripPackageType,
   type TripPaymentMethod,
 } from "@/lib/tourismTrips";
@@ -37,25 +38,10 @@ export const Route = createFileRoute("/trips_/$slug")({
       { name: "description", content: "احجز مكانك في رحلاتنا السياحية." },
       { property: "og:title", content: "رحلات سياحية — Waleed & Talaat" },
       { property: "og:description", content: "احجز مكانك في رحلاتنا السياحية." },
-      { property: "og:image", content: CAIRO_TRIP_COVER },
     ],
   }),
   component: TripBookingPage,
 });
-
-type TripRow = {
-  id: string;
-  slug: string;
-  title: string;
-  subtitle: string | null;
-  trip_date: string;
-  price_per_person: number;
-  friends_price: number;
-  friends_group_size: number;
-  payment_instructions: string | null;
-  terms: string[];
-  is_friends_offer_active: boolean;
-};
 
 type PassengerForm = { fullName: string; phone: string };
 
@@ -69,7 +55,7 @@ const FRIENDS_OFFER_UNAVAILABLE_MESSAGE = "عرض الصحاب غير متاح �
 function TripBookingPage() {
   const { t, lang } = useLanguage();
   const { slug } = Route.useParams();
-  const [trip, setTrip] = useState<TripRow | null | undefined>(undefined);
+  const [trip, setTrip] = useState<TourismTrip | null | undefined>(undefined);
 
   const [agreeChecked, setAgreeChecked] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -79,6 +65,7 @@ function TripBookingPage() {
   const [friendsPassengers, setFriendsPassengers] = useState<PassengerForm[]>(
     Array.from({ length: 5 }, () => ({ ...emptyPassenger })),
   );
+  const [pickupPoint, setPickupPoint] = useState("");
   const [senderPhone, setSenderPhone] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<TripPaymentMethod | "">("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -87,24 +74,17 @@ function TripBookingPage() {
   const [heroLoaded, setHeroLoaded] = useState(false);
 
   const fetchTrip = useCallback(async () => {
-    const { data } = await supabase
-      .from("tourism_trips")
-      .select(
-        "id,slug,title,subtitle,trip_date,price_per_person,friends_price,friends_group_size,payment_instructions,terms,is_friends_offer_active",
-      )
-      .eq("slug", slug)
-      .eq("is_active", true)
-      .maybeSingle();
-    setTrip((data as TripRow | null) ?? null);
+    const { data } = await supabase.rpc("get_open_tourism_trip", { p_slug: slug });
+    setTrip((data as TourismTrip | null) ?? null);
   }, [slug]);
 
   useEffect(() => {
     void fetchTrip();
   }, [fetchTrip]);
 
-  // Keep the Friends Offer in sync with the admin's live toggle — a tab
-  // left open shouldn't keep showing (or let someone submit) a package
-  // the admin has since turned off, without a manual reload.
+  // Keep seats/offer/deadline in sync with the admin's live edits — a
+  // tab left open shouldn't keep showing (or let someone submit) a
+  // trip the admin has since closed, filled, or changed.
   useEffect(() => {
     const onFocus = () => void fetchTrip();
     window.addEventListener("focus", onFocus);
@@ -123,15 +103,22 @@ function TripBookingPage() {
 
   const submit = async () => {
     if (!trip) return;
-    // Never submit "friends" once the offer is off, even if stale UI
-    // state somehow still says otherwise — the server enforces this
-    // too, but there's no reason to rely on that alone.
-    const effectivePackageType: TripPackageType = trip.is_friends_offer_active
-      ? packageType
-      : "standard";
+    const canBookFriends =
+      trip.is_friends_offer_active &&
+      (trip.seats_left === null || trip.seats_left >= trip.friends_group_size);
+    // Never submit "friends" once the offer (or its seat room) is off,
+    // even if stale UI state somehow still says otherwise — the
+    // server enforces this too, but there's no reason to rely on that
+    // alone.
+    const effectivePackageType: TripPackageType =
+      packageType === "friends" && canBookFriends ? "friends" : "standard";
     const passengers =
       effectivePackageType === "standard" ? [standardPassenger] : friendsPassengers;
 
+    if (trip.pickup_points.length > 0 && !pickupPoint) {
+      toast.error(t("tourismTrip.choosePickupFirst"));
+      return;
+    }
     if (!paymentMethod) {
       toast.error(t("tourismTrip.choosePaymentMethodFirst"));
       return;
@@ -188,16 +175,16 @@ function TripBookingPage() {
         full_name: p.fullName.trim(),
         phone: normalizeDigits(p.phone),
       })),
+      p_pickup_point: pickupPoint || null,
     });
     setBusy(false);
     if (error) {
-      if (error.message === FRIENDS_OFFER_UNAVAILABLE_MESSAGE) {
-        toast.error(error.message);
-        setPackageType("standard");
-        void fetchTrip();
-        return;
-      }
       toast.error(error.message || t("tourismTrip.errorGeneric"));
+      if (error.message === FRIENDS_OFFER_UNAVAILABLE_MESSAGE) setPackageType("standard");
+      // The server re-checked seats/deadline/status at submit time —
+      // whatever it found, refresh so the page reflects it instead of
+      // just showing a toast over stale numbers.
+      void fetchTrip();
       return;
     }
     setSent(true);
@@ -217,13 +204,20 @@ function TripBookingPage() {
         <div className="shadow-luxe w-full max-w-md rounded-3xl bg-card p-8 text-center text-card-foreground">
           <Hourglass className="text-accent mx-auto size-10" />
           <h1 className="mt-4 text-xl font-bold">{t("tourismTrip.notFound")}</h1>
+          <Link to="/tourism" className="mt-4 inline-block">
+            <Button variant="outline">{t("tourismTrip.backToListLink")}</Button>
+          </Link>
         </div>
       </main>
     );
   }
 
   const friendsOfferActive = trip.is_friends_offer_active;
-  const effectivePackageType: TripPackageType = friendsOfferActive ? packageType : "standard";
+  const isFull = trip.seats_left === 0;
+  const canBookFriends =
+    friendsOfferActive && (trip.seats_left === null || trip.seats_left >= trip.friends_group_size);
+  const effectivePackageType: TripPackageType =
+    packageType === "friends" && canBookFriends ? "friends" : "standard";
   const visibleTerms = friendsOfferActive
     ? trip.terms
     : trip.terms.filter((term) => !term.includes("الصحاب"));
@@ -232,39 +226,131 @@ function TripBookingPage() {
     <main className="min-h-[calc(100vh-64px)]">
       <div className="mx-auto max-w-2xl px-4 pt-6">
         <div className="relative aspect-[4/3] overflow-hidden rounded-3xl bg-muted sm:aspect-[16/9]">
-          <img
-            src={CAIRO_TRIP_COVER}
-            alt="رحلة القاهرة"
-            fetchPriority="high"
-            onLoad={() => setHeroLoaded(true)}
-            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
-              heroLoaded ? "opacity-100" : "opacity-0"
-            }`}
-            style={{ objectPosition: "center 60%" }}
-          />
+          {trip.cover_image_url ? (
+            <img
+              src={trip.cover_image_url}
+              alt={trip.title}
+              fetchPriority="high"
+              onLoad={() => setHeroLoaded(true)}
+              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+                heroLoaded ? "opacity-100" : "opacity-0"
+              }`}
+              style={{ objectPosition: "center 60%" }}
+            />
+          ) : (
+            <div className="surface-navy absolute inset-0" />
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
           <div className="absolute inset-x-0 bottom-0 p-5 text-white">
             <h1 className="text-2xl font-bold drop-shadow-lg sm:text-3xl">{trip.title}</h1>
-            {trip.subtitle && (
-              <p className="mt-1 text-sm opacity-90 drop-shadow-lg">{trip.subtitle}</p>
+            {(trip.subtitle || trip.destination) && (
+              <p className="mt-1 flex items-center gap-1.5 text-sm opacity-90 drop-shadow-lg">
+                {trip.destination && <MapPin className="size-3.5" />}
+                {trip.subtitle ?? trip.destination}
+              </p>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold drop-shadow-lg">
               <span>{formatTripDate(trip.trip_date, lang)}</span>
+              {trip.departure_time && (
+                <>
+                  <span className="opacity-60">•</span>
+                  <span>
+                    {t("tourismTrip.departureTimeLabel")}: {trip.departure_time}
+                  </span>
+                </>
+              )}
+              {trip.return_time && (
+                <>
+                  <span className="opacity-60">•</span>
+                  <span>
+                    {t("tourismTrip.returnTimeLabel")}: {trip.return_time}
+                  </span>
+                </>
+              )}
               <span className="opacity-60">•</span>
               <span>
-                {trip.price_per_person} {t("common.egp")}
+                {trip.price} {t("common.egp")}
               </span>
+              {trip.seats_left !== null && (
+                <Badge
+                  className={
+                    trip.seats_left <= 5
+                      ? "bg-warning text-warning-foreground"
+                      : "bg-success text-success-foreground"
+                  }
+                >
+                  {t("tourismTrip.seatsLeftPrefix")} {trip.seats_left}{" "}
+                  {t("tourismTrip.seatsLeftSuffix")}
+                </Badge>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      <div className="mx-auto max-w-2xl px-4 py-8">
+      <div className="mx-auto max-w-2xl space-y-5 px-4 py-8">
+        {trip.description && (
+          <div className="rounded-3xl border border-border bg-card p-6 text-sm text-card-foreground">
+            {trip.description}
+          </div>
+        )}
+
+        {trip.itinerary.length > 0 && (
+          <div className="rounded-3xl border border-border bg-card p-6">
+            <h2 className="mb-3 font-semibold">{t("tourismTrip.programTitle")}</h2>
+            <ol className="space-y-2">
+              {trip.itinerary.map((step, i) => (
+                <li key={i} className="flex gap-3 text-sm">
+                  <span className="shrink-0 font-semibold text-accent">{step.time}</span>
+                  <span>{step.activity}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {(trip.includes.length > 0 || trip.excludes.length > 0) && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            {trip.includes.length > 0 && (
+              <div className="rounded-3xl border border-border bg-card p-6">
+                <h2 className="mb-3 font-semibold">{t("tourismTrip.includesTitle")}</h2>
+                <ul className="space-y-1.5 text-sm">
+                  {trip.includes.map((item, i) => (
+                    <li key={i} className="flex gap-2">
+                      <CheckCircle2 className="text-success mt-0.5 size-4 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {trip.excludes.length > 0 && (
+              <div className="rounded-3xl border border-border bg-card p-6">
+                <h2 className="mb-3 font-semibold">{t("tourismTrip.excludesTitle")}</h2>
+                <ul className="space-y-1.5 text-sm">
+                  {trip.excludes.map((item, i) => (
+                    <li key={i} className="flex gap-2">
+                      <UserX className="text-destructive mt-0.5 size-4 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
         {sent ? (
           <div className="shadow-luxe rounded-3xl bg-card p-8 text-center text-card-foreground">
             <CheckCircle2 className="text-success mx-auto size-10" />
             <h2 className="mt-4 text-xl font-bold">{t("tourismTrip.successTitle")}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{t("tourismTrip.successBody")}</p>
+          </div>
+        ) : isFull ? (
+          <div className="shadow-luxe rounded-3xl bg-card p-8 text-center text-card-foreground">
+            <UserX className="text-destructive mx-auto size-10" />
+            <h2 className="mt-4 text-xl font-bold">{t("tourismTrip.seatsFullTitle")}</h2>
+            <p className="mt-2 text-sm text-muted-foreground">{t("tourismTrip.seatsFullBody")}</p>
           </div>
         ) : (
           <div className="shadow-luxe space-y-5 rounded-3xl bg-card p-6 text-card-foreground">
@@ -272,27 +358,32 @@ function TripBookingPage() {
               <div className="space-y-2">
                 <Label>{t("tourismTrip.packageTitle")}</Label>
                 <RadioGroup
-                  value={packageType}
+                  value={effectivePackageType}
                   onValueChange={(v) => setPackageType(v as TripPackageType)}
                   className="grid gap-3"
                 >
                   <label
                     className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 ${
-                      packageType === "standard" ? "border-accent bg-accent/5" : "border-border"
+                      effectivePackageType === "standard"
+                        ? "border-accent bg-accent/5"
+                        : "border-border"
                     }`}
                   >
                     <RadioGroupItem value="standard" />
                     <span className="font-semibold">
-                      {t("tourismTrip.packageStandardTitle")} - {trip.price_per_person}{" "}
-                      {t("common.egp")}
+                      {t("tourismTrip.packageStandardTitle")} - {trip.price} {t("common.egp")}
                     </span>
                   </label>
                   <label
                     className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 ${
-                      packageType === "friends" ? "border-accent bg-accent/5" : "border-border"
+                      !canBookFriends
+                        ? "cursor-not-allowed border-border opacity-50"
+                        : effectivePackageType === "friends"
+                          ? "border-accent bg-accent/5"
+                          : "border-border"
                     }`}
                   >
-                    <RadioGroupItem value="friends" />
+                    <RadioGroupItem value="friends" disabled={!canBookFriends} />
                     <span className="font-semibold">
                       {t("tourismTrip.packageFriendsTitle")} -{" "}
                       {t("tourismTrip.packageFriendsTotalPrefix")} {trip.friends_price}{" "}
@@ -369,6 +460,26 @@ function TripBookingPage() {
               </div>
             )}
 
+            {trip.pickup_points.length > 0 && (
+              <div className="space-y-2">
+                <Label>{t("tourismTrip.pickupPointLabel")}</Label>
+                <select
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={pickupPoint}
+                  onChange={(e) => setPickupPoint(e.target.value)}
+                >
+                  <option value="" disabled>
+                    {t("tourismTrip.pickupPointLabel")}
+                  </option>
+                  {trip.pickup_points.map((pp) => (
+                    <option key={pp.name} value={pp.name}>
+                      {pp.name} — {pp.time}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label>{t("tourismTrip.senderPhoneLabel")}</Label>
               <Input
@@ -424,7 +535,7 @@ function TripBookingPage() {
         )}
       </div>
 
-      <Dialog open={!termsAccepted && !sent} onOpenChange={() => {}}>
+      <Dialog open={!termsAccepted && !sent && !isFull} onOpenChange={() => {}}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("tourismTrip.termsTitle")}</DialogTitle>

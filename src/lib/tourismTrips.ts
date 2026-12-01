@@ -1,7 +1,5 @@
 import type { Lang } from "@/lib/i18n/translations";
 
-export const CAIRO_TRIP_COVER = "/images/cairo-trip-cover.jpg";
-
 export type TripPackageType = "standard" | "friends";
 export type TripPaymentMethod = "instapay" | "wallet";
 export type TripBookingStatus = "pending" | "approved" | "rejected";
@@ -55,3 +53,54 @@ export function formatTripDate(isoDate: string, lang: Lang): string {
   const weekday = date.toLocaleDateString(lang === "ar" ? "ar-EG" : "en-US", { weekday: "long" });
   return `${weekday} ${dd}/${mm}/${y}`;
 }
+
+export type TourismTripStatus = "draft" | "active" | "full" | "closed";
+
+export type PickupPoint = { name: string; time: string };
+export type ItineraryItem = { time: string; activity: string };
+
+/**
+ * The trip-booking JSON shape returned by list_open_tourism_trips(),
+ * get_open_tourism_trip() and admin_list_tourism_trips() — a trip is
+ * 100% admin-configured, so every booking-facing page reads this
+ * shape rather than any hardcoded trip data. seats_taken/seats_left
+ * are server-computed (never stored); seats_left is null when
+ * max_seats is null (unlimited).
+ */
+export type TourismTrip = {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  destination: string | null;
+  description: string | null;
+  trip_date: string;
+  departure_time: string | null;
+  return_time: string | null;
+  pickup_points: PickupPoint[];
+  itinerary: ItineraryItem[];
+  includes: string[];
+  excludes: string[];
+  price: number;
+  friends_price: number;
+  friends_group_size: number;
+  is_friends_offer_active: boolean;
+  max_seats: number | null;
+  seats_taken: number;
+  seats_left: number | null;
+  cover_image_url: string | null;
+  payment_instructions: string | null;
+  terms: string[];
+  booking_deadline: string | null;
+  status: TourismTripStatus;
+};
+
+/** admin_list_tourism_trips()'s rows — every trip, any status, plus booking stats. */
+export type AdminTourismTrip = TourismTrip & {
+  bookings_total: number;
+  bookings_pending: number;
+  bookings_approved: number;
+  bookings_rejected: number;
+  revenue_approved: number;
+  created_at: string;
+};

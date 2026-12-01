@@ -220,7 +220,7 @@ function AdminConsole() {
           description={t("admin.collectionsAuditDesc")}
         />
         <ShortcutCard
-          to="/admin/trips"
+          to="/admin/tourism"
           icon={Plane}
           title={t("tourismAdmin.title")}
           description={t("admin.tourismTripsDesc")}

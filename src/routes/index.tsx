@@ -7,11 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MORNING_SLOTS, RETURN_SLOTS } from "@/lib/schedule";
 import { useLanguage } from "@/hooks/useLanguage";
 import { formatSlotLabel } from "@/lib/i18n/dateFormat";
-import { CAIRO_TRIP_COVER, formatTripDate } from "@/lib/tourismTrips";
-
-const CAIRO_TRIP_SLUG = "cairo-2026-11-21";
-
-type CairoTripBanner = { trip_date: string; price_per_person: number };
+import { formatTripDate, type TourismTrip } from "@/lib/tourismTrips";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -35,16 +31,15 @@ export const Route = createFileRoute("/")({
 function Index() {
   const { t, lang } = useLanguage();
   const [tripBannerLoaded, setTripBannerLoaded] = useState(false);
-  const [cairoTrip, setCairoTrip] = useState<CairoTripBanner | null>(null);
+  // Trips are 100% admin-configured now — there is no hardcoded trip
+  // to link to. undefined = still loading (render nothing, don't
+  // flash an empty state); [] = no open trip to advertise.
+  const [openTrips, setOpenTrips] = useState<TourismTrip[] | undefined>(undefined);
 
   useEffect(() => {
     void supabase
-      .from("tourism_trips")
-      .select("trip_date,price_per_person")
-      .eq("slug", CAIRO_TRIP_SLUG)
-      .eq("is_active", true)
-      .maybeSingle()
-      .then(({ data }) => setCairoTrip((data as CairoTripBanner | null) ?? null));
+      .rpc("list_open_tourism_trips")
+      .then(({ data }) => setOpenTrips((data as TourismTrip[] | null) ?? []));
   }, []);
 
   const features = [
@@ -103,39 +98,52 @@ function Index() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-6xl px-4 pt-8">
-        <Link
-          to="/trips/$slug"
-          params={{ slug: "cairo-2026-11-21" }}
-          className="relative block h-40 overflow-hidden rounded-3xl bg-muted sm:h-48"
-        >
-          <img
-            src={CAIRO_TRIP_COVER}
-            alt="رحلة القاهرة"
-            fetchPriority="high"
-            onLoad={() => setTripBannerLoaded(true)}
-            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
-              tripBannerLoaded ? "opacity-100" : "opacity-0"
-            }`}
-            style={{ objectPosition: "center 60%" }}
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
-          <div className="absolute inset-0 flex flex-col items-start justify-end gap-2 p-5 text-white">
-            <p className="text-lg font-bold drop-shadow-lg sm:text-xl">
-              {t("landing.tourismTripsCta")}
-            </p>
-            {cairoTrip && (
+      {openTrips && openTrips.length === 1 && (
+        <section className="mx-auto max-w-6xl px-4 pt-8">
+          <Link
+            to="/trips/$slug"
+            params={{ slug: openTrips[0]!.slug }}
+            className="relative block h-40 overflow-hidden rounded-3xl bg-muted sm:h-48"
+          >
+            {openTrips[0]!.cover_image_url ? (
+              <img
+                src={openTrips[0]!.cover_image_url!}
+                alt={openTrips[0]!.title}
+                fetchPriority="high"
+                onLoad={() => setTripBannerLoaded(true)}
+                className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+                  tripBannerLoaded ? "opacity-100" : "opacity-0"
+                }`}
+                style={{ objectPosition: "center 60%" }}
+              />
+            ) : (
+              <div className="surface-navy absolute inset-0" />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+            <div className="absolute inset-0 flex flex-col items-start justify-end gap-2 p-5 text-white">
+              <p className="text-lg font-bold drop-shadow-lg sm:text-xl">{openTrips[0]!.title}</p>
               <p className="text-sm font-medium opacity-90 drop-shadow-lg">
-                {formatTripDate(cairoTrip.trip_date, lang)} · {Number(cairoTrip.price_per_person)}{" "}
+                {formatTripDate(openTrips[0]!.trip_date, lang)} · {openTrips[0]!.price}{" "}
                 {t("common.egp")}
               </p>
-            )}
-            <span className="btn-gold mt-1 inline-block rounded-full px-4 py-1.5 text-xs font-semibold">
-              {t("landing.tourismTripsBookNow")}
-            </span>
-          </div>
-        </Link>
-      </section>
+              <span className="btn-gold mt-1 inline-block rounded-full px-4 py-1.5 text-xs font-semibold">
+                {t("landing.tourismTripsBookNow")}
+              </span>
+            </div>
+          </Link>
+        </section>
+      )}
+
+      {openTrips && openTrips.length > 1 && (
+        <section className="mx-auto max-w-6xl px-4 pt-8">
+          <Link
+            to="/tourism"
+            className="surface-navy shadow-luxe block rounded-3xl p-6 text-center font-bold"
+          >
+            {t("landing.tourismTripsCta")}
+          </Link>
+        </section>
+      )}
 
       <section className="mx-auto max-w-6xl px-4 py-16">
         <div className="grid gap-5 md:grid-cols-3">

@@ -17,6 +17,7 @@ import { Route as DailyPassRouteImport } from './routes/daily-pass'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as PassRouteImport } from './routes/pass'
 import { Route as RouteDashboardRouteImport } from './routes/route-dashboard'
+import { Route as TourismRouteImport } from './routes/tourism'
 import { Route as TripsRouteImport } from './routes/trips'
 import { Route as TripsBalanceRouteImport } from './routes/trips-balance'
 import { Route as WhatsappLiveRouteImport } from './routes/whatsapp-live'
@@ -32,6 +33,7 @@ import { Route as AdminScanRouteImport } from './routes/admin/scan'
 import { Route as AdminSchedulesRouteImport } from './routes/admin/schedules'
 import { Route as AdminStudentAccountsRouteImport } from './routes/admin/student-accounts'
 import { Route as AdminStudentsRouteImport } from './routes/admin/students'
+import { Route as AdminTourismRouteImport } from './routes/admin/tourism'
 import { Route as AdminTripsRouteImport } from './routes/admin/trips'
 import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as GuestPassTokenRouteImport } from './routes/guest-pass/$token'
@@ -78,6 +80,11 @@ const PassRoute = PassRouteImport.update({
 const RouteDashboardRoute = RouteDashboardRouteImport.update({
   id: '/route-dashboard',
   path: '/route-dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TourismRoute = TourismRouteImport.update({
+  id: '/tourism',
+  path: '/tourism',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TripsRoute = TripsRouteImport.update({
@@ -155,6 +162,11 @@ const AdminStudentsRoute = AdminStudentsRouteImport.update({
   path: '/students',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminTourismRoute = AdminTourismRouteImport.update({
+  id: '/tourism',
+  path: '/tourism',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminTripsRoute = AdminTripsRouteImport.update({
   id: '/trips',
   path: '/trips',
@@ -200,6 +212,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRoute
   '/pass': typeof PassRoute
   '/route-dashboard': typeof RouteDashboardRoute
+  '/tourism': typeof TourismRoute
   '/trips': typeof TripsRoute
   '/trips-balance': typeof TripsBalanceRoute
   '/whatsapp-live': typeof WhatsappLiveRoute
@@ -214,6 +227,7 @@ export interface FileRoutesByFullPath {
   '/admin/schedules': typeof AdminSchedulesRoute
   '/admin/student-accounts': typeof AdminStudentAccountsRoute
   '/admin/students': typeof AdminStudentsRoute
+  '/admin/tourism': typeof AdminTourismRoute
   '/admin/trips': typeof AdminTripsRoute
   '/admin/users': typeof AdminUsersRoute
   '/guest-pass/$token': typeof GuestPassTokenRoute
@@ -231,6 +245,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardRoute
   '/pass': typeof PassRoute
   '/route-dashboard': typeof RouteDashboardRoute
+  '/tourism': typeof TourismRoute
   '/trips': typeof TripsRoute
   '/trips-balance': typeof TripsBalanceRoute
   '/whatsapp-live': typeof WhatsappLiveRoute
@@ -245,6 +260,7 @@ export interface FileRoutesByTo {
   '/admin/schedules': typeof AdminSchedulesRoute
   '/admin/student-accounts': typeof AdminStudentAccountsRoute
   '/admin/students': typeof AdminStudentsRoute
+  '/admin/tourism': typeof AdminTourismRoute
   '/admin/trips': typeof AdminTripsRoute
   '/admin/users': typeof AdminUsersRoute
   '/guest-pass/$token': typeof GuestPassTokenRoute
@@ -264,6 +280,7 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRoute
   '/pass': typeof PassRoute
   '/route-dashboard': typeof RouteDashboardRoute
+  '/tourism': typeof TourismRoute
   '/trips': typeof TripsRoute
   '/trips-balance': typeof TripsBalanceRoute
   '/whatsapp-live': typeof WhatsappLiveRoute
@@ -278,6 +295,7 @@ export interface FileRoutesById {
   '/admin/schedules': typeof AdminSchedulesRoute
   '/admin/student-accounts': typeof AdminStudentAccountsRoute
   '/admin/students': typeof AdminStudentsRoute
+  '/admin/tourism': typeof AdminTourismRoute
   '/admin/trips': typeof AdminTripsRoute
   '/admin/users': typeof AdminUsersRoute
   '/guest-pass/$token': typeof GuestPassTokenRoute
@@ -298,6 +316,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/pass'
     | '/route-dashboard'
+    | '/tourism'
     | '/trips'
     | '/trips-balance'
     | '/whatsapp-live'
@@ -312,6 +331,7 @@ export interface FileRouteTypes {
     | '/admin/schedules'
     | '/admin/student-accounts'
     | '/admin/students'
+    | '/admin/tourism'
     | '/admin/trips'
     | '/admin/users'
     | '/guest-pass/$token'
@@ -329,6 +349,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/pass'
     | '/route-dashboard'
+    | '/tourism'
     | '/trips'
     | '/trips-balance'
     | '/whatsapp-live'
@@ -343,6 +364,7 @@ export interface FileRouteTypes {
     | '/admin/schedules'
     | '/admin/student-accounts'
     | '/admin/students'
+    | '/admin/tourism'
     | '/admin/trips'
     | '/admin/users'
     | '/guest-pass/$token'
@@ -361,6 +383,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/pass'
     | '/route-dashboard'
+    | '/tourism'
     | '/trips'
     | '/trips-balance'
     | '/whatsapp-live'
@@ -375,6 +398,7 @@ export interface FileRouteTypes {
     | '/admin/schedules'
     | '/admin/student-accounts'
     | '/admin/students'
+    | '/admin/tourism'
     | '/admin/trips'
     | '/admin/users'
     | '/guest-pass/$token'
@@ -394,6 +418,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRoute
   PassRoute: typeof PassRoute
   RouteDashboardRoute: typeof RouteDashboardRoute
+  TourismRoute: typeof TourismRoute
   TripsRoute: typeof TripsRoute
   TripsBalanceRoute: typeof TripsBalanceRoute
   WhatsappLiveRoute: typeof WhatsappLiveRoute
@@ -460,6 +485,13 @@ declare module '@tanstack/react-router' {
       path: '/route-dashboard'
       fullPath: '/route-dashboard'
       preLoaderRoute: typeof RouteDashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tourism': {
+      id: '/tourism'
+      path: '/tourism'
+      fullPath: '/tourism'
+      preLoaderRoute: typeof TourismRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/trips': {
@@ -567,6 +599,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStudentsRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/tourism': {
+      id: '/admin/tourism'
+      path: '/tourism'
+      fullPath: '/admin/tourism'
+      preLoaderRoute: typeof AdminTourismRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/trips': {
       id: '/admin/trips'
       path: '/trips'
@@ -631,6 +670,7 @@ interface AdminRouteChildren {
   AdminSchedulesRoute: typeof AdminSchedulesRoute
   AdminStudentAccountsRoute: typeof AdminStudentAccountsRoute
   AdminStudentsRoute: typeof AdminStudentsRoute
+  AdminTourismRoute: typeof AdminTourismRoute
   AdminTripsRoute: typeof AdminTripsRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AdminIndexRoute: typeof AdminIndexRoute
@@ -648,6 +688,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminSchedulesRoute: AdminSchedulesRoute,
   AdminStudentAccountsRoute: AdminStudentAccountsRoute,
   AdminStudentsRoute: AdminStudentsRoute,
+  AdminTourismRoute: AdminTourismRoute,
   AdminTripsRoute: AdminTripsRoute,
   AdminUsersRoute: AdminUsersRoute,
   AdminIndexRoute: AdminIndexRoute,
@@ -664,6 +705,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRoute,
   PassRoute: PassRoute,
   RouteDashboardRoute: RouteDashboardRoute,
+  TourismRoute: TourismRoute,
   TripsRoute: TripsRoute,
   TripsBalanceRoute: TripsBalanceRoute,
   WhatsappLiveRoute: WhatsappLiveRoute,

@@ -27,6 +27,58 @@ export function cairoNow(base: Date = new Date()): Date {
   );
 }
 
+/**
+ * Converts a `<input type="datetime-local">` value — a wall-clock
+ * time with no timezone of its own — into the correct UTC ISO
+ * instant for that moment in Africa/Cairo (which observes DST again
+ * since 2023, so a fixed +2/+3 offset isn't safe). Standard
+ * round-trip trick: read the given fields as if they were UTC, see
+ * what Cairo wall-clock time that UTC instant maps to, and the
+ * difference IS Cairo's offset for this date — then subtract it.
+ */
+export function cairoLocalToIso(dateTimeLocal: string): string {
+  const [datePart, timePart] = dateTimeLocal.split("T");
+  const [y, m, d] = (datePart ?? "").split("-").map(Number);
+  const [hh, mm] = (timePart ?? "00:00").split(":").map(Number);
+  const guessUtc = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, hh ?? 0, mm ?? 0));
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(guessUtc);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  const cairoWallClockAsUtcMs = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour") % 24,
+    get("minute"),
+    get("second"),
+  );
+  const offsetMs = cairoWallClockAsUtcMs - guessUtc.getTime();
+  return new Date(guessUtc.getTime() - offsetMs).toISOString();
+}
+
+/** Inverse of cairoLocalToIso — an ISO instant back into a datetime-local value, in Cairo wall-clock time. */
+export function isoToCairoLocal(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour") === "24" ? "00" : get("hour")}:${get("minute")}`;
+}
+
 export function toDateKey(d: Date): string {
   const m = `${d.getMonth() + 1}`.padStart(2, "0");
   const day = `${d.getDate()}`.padStart(2, "0");

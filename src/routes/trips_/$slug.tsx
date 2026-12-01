@@ -1,9 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, Hourglass, MapPin, UserX } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
 import { useLanguage } from "@/hooks/useLanguage";
+import { useFormDraft } from "@/hooks/useFormDraft";
+import {
+  deleteDraftBlob,
+  loadDraftBlob,
+  saveDraftBlob,
+  storedBlobToFile,
+} from "@/lib/draftBlobStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,6 +55,28 @@ type PassengerForm = { fullName: string; phone: string };
 
 const emptyPassenger: PassengerForm = { fullName: "", phone: "" };
 
+type BookingDraftData = {
+  agreeChecked: boolean;
+  termsAccepted: boolean;
+  packageType: TripPackageType;
+  standardPassenger: PassengerForm;
+  friendsPassengers: PassengerForm[];
+  pickupPoint: string;
+  senderPhone: string;
+  paymentMethod: TripPaymentMethod | "";
+};
+
+const defaultBookingDraft: BookingDraftData = {
+  agreeChecked: false,
+  termsAccepted: false,
+  packageType: "standard",
+  standardPassenger: emptyPassenger,
+  friendsPassengers: Array.from({ length: 5 }, () => ({ ...emptyPassenger })),
+  pickupPoint: "",
+  senderPhone: "",
+  paymentMethod: "",
+};
+
 // Mirrors submit_trip_booking()'s own rejection message so a stale tab
 // (admin turned the offer off while the page was open) can be told
 // apart from any other server error.
@@ -55,19 +85,20 @@ const FRIENDS_OFFER_UNAVAILABLE_MESSAGE = "عرض الصحاب غير متاح �
 function TripBookingPage() {
   const { t, lang } = useLanguage();
   const { slug } = Route.useParams();
+  const { user } = useAuth();
   const [trip, setTrip] = useState<TourismTrip | null | undefined>(undefined);
 
-  const [agreeChecked, setAgreeChecked] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(false);
+  // Per-device AND per-signed-in-user — a shared phone where a
+  // different student signs in afterward must never see the previous
+  // one's half-filled booking. "anon" covers the (normal, no login
+  // required) guest-booking case.
+  const draftKey = `tourism_booking_${slug}:${user?.id ?? "anon"}`;
+  const draft = useFormDraft<BookingDraftData>(draftKey, defaultBookingDraft);
+  const d = draft.value;
+  const set = <K extends keyof BookingDraftData>(key: K, value: BookingDraftData[K]) =>
+    draft.setValue((prev) => ({ ...prev, [key]: value }));
+  const receiptBlobKey = `${draftKey}:receipt`;
 
-  const [packageType, setPackageType] = useState<TripPackageType>("standard");
-  const [standardPassenger, setStandardPassenger] = useState<PassengerForm>(emptyPassenger);
-  const [friendsPassengers, setFriendsPassengers] = useState<PassengerForm[]>(
-    Array.from({ length: 5 }, () => ({ ...emptyPassenger })),
-  );
-  const [pickupPoint, setPickupPoint] = useState("");
-  const [senderPhone, setSenderPhone] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<TripPaymentMethod | "">("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -84,7 +115,10 @@ function TripBookingPage() {
 
   // Keep seats/offer/deadline in sync with the admin's live edits — a
   // tab left open shouldn't keep showing (or let someone submit) a
-  // trip the admin has since closed, filled, or changed.
+  // trip the admin has since closed, filled, or changed. This must
+  // ONLY ever update `trip` itself — never any form field — or every
+  // 60s (and every refocus) would re-trigger whatever reset the draft
+  // was written to prevent in the first place.
   useEffect(() => {
     const onFocus = () => void fetchTrip();
     window.addEventListener("focus", onFocus);
@@ -95,9 +129,55 @@ function TripBookingPage() {
     };
   }, [fetchTrip]);
 
+  // Once the (freshly-fetched, possibly restored-from-a-stale-draft)
+  // trip is known, narrowly correct just the two fields that depend on
+  // it — never touch passenger names/phones/payment method. Re-runs on
+  // every trip refresh, but is a no-op once both fields already agree
+  // with the current trip (setValue bails out via Object.is when the
+  // updater returns the same object back).
+  useEffect(() => {
+    if (!trip) return;
+    draft.setValue((prev) => {
+      let next = prev;
+      if (prev.pickupPoint && !trip.pickup_points.some((pp) => pp.name === prev.pickupPoint)) {
+        next = { ...next, pickupPoint: "" };
+      }
+      if (prev.packageType === "friends" && !trip.is_friends_offer_active) {
+        next = { ...next, packageType: "standard" };
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trip]);
+
+  // The receipt is a File — can't live in the localStorage draft — so
+  // it's restored separately from IndexedDB once we know the key.
+  const receiptRestoredRef = useRef(false);
+  useEffect(() => {
+    if (receiptRestoredRef.current) return;
+    receiptRestoredRef.current = true;
+    void loadDraftBlob(receiptBlobKey).then((stored) => {
+      if (stored) setReceiptFile(storedBlobToFile(stored));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const resetDraft = () => {
+    draft.clear();
+    setReceiptFile(null);
+    void deleteDraftBlob(receiptBlobKey);
+  };
+
+  const pickReceiptFile = (file: File | null) => {
+    setReceiptFile(file);
+    if (file) void saveDraftBlob(receiptBlobKey, file);
+    else void deleteDraftBlob(receiptBlobKey);
+  };
+
   const updateFriendPassenger = (index: number, field: keyof PassengerForm, value: string) => {
-    setFriendsPassengers((prev) =>
-      prev.map((p, i) => (i === index ? { ...p, [field]: value } : p)),
+    set(
+      "friendsPassengers",
+      d.friendsPassengers.map((p, i) => (i === index ? { ...p, [field]: value } : p)),
     );
   };
 
@@ -111,15 +191,15 @@ function TripBookingPage() {
     // server enforces this too, but there's no reason to rely on that
     // alone.
     const effectivePackageType: TripPackageType =
-      packageType === "friends" && canBookFriends ? "friends" : "standard";
+      d.packageType === "friends" && canBookFriends ? "friends" : "standard";
     const passengers =
-      effectivePackageType === "standard" ? [standardPassenger] : friendsPassengers;
+      effectivePackageType === "standard" ? [d.standardPassenger] : d.friendsPassengers;
 
-    if (trip.pickup_points.length > 0 && !pickupPoint) {
+    if (trip.pickup_points.length > 0 && !d.pickupPoint) {
       toast.error(t("tourismTrip.choosePickupFirst"));
       return;
     }
-    if (!paymentMethod) {
+    if (!d.paymentMethod) {
       toast.error(t("tourismTrip.choosePaymentMethodFirst"));
       return;
     }
@@ -148,7 +228,7 @@ function TripBookingPage() {
         return;
       }
     }
-    if (!EGYPT_MOBILE_REGEX.test(normalizeDigits(senderPhone).replace(/\D/g, ""))) {
+    if (!EGYPT_MOBILE_REGEX.test(normalizeDigits(d.senderPhone).replace(/\D/g, ""))) {
       toast.error(t("tourismTrip.phoneInvalid"));
       return;
     }
@@ -168,25 +248,27 @@ function TripBookingPage() {
     const { error } = await supabase.rpc("submit_trip_booking", {
       p_trip_id: trip.id,
       p_package: effectivePackageType,
-      p_sender_phone: normalizeDigits(senderPhone),
-      p_payment_method: paymentMethod,
+      p_sender_phone: normalizeDigits(d.senderPhone),
+      p_payment_method: d.paymentMethod,
       p_receipt_path: path,
       p_passengers: passengers.map((p) => ({
         full_name: p.fullName.trim(),
         phone: normalizeDigits(p.phone),
       })),
-      p_pickup_point: pickupPoint || null,
+      p_pickup_point: d.pickupPoint || null,
     });
     setBusy(false);
     if (error) {
       toast.error(error.message || t("tourismTrip.errorGeneric"));
-      if (error.message === FRIENDS_OFFER_UNAVAILABLE_MESSAGE) setPackageType("standard");
+      if (error.message === FRIENDS_OFFER_UNAVAILABLE_MESSAGE) set("packageType", "standard");
       // The server re-checked seats/deadline/status at submit time —
       // whatever it found, refresh so the page reflects it instead of
       // just showing a toast over stale numbers.
       void fetchTrip();
       return;
     }
+    draft.clear();
+    void deleteDraftBlob(receiptBlobKey);
     setSent(true);
   };
 
@@ -217,7 +299,7 @@ function TripBookingPage() {
   const canBookFriends =
     friendsOfferActive && (trip.seats_left === null || trip.seats_left >= trip.friends_group_size);
   const effectivePackageType: TripPackageType =
-    packageType === "friends" && canBookFriends ? "friends" : "standard";
+    d.packageType === "friends" && canBookFriends ? "friends" : "standard";
   const visibleTerms = friendsOfferActive
     ? trip.terms
     : trip.terms.filter((term) => !term.includes("الصحاب"));
@@ -359,7 +441,7 @@ function TripBookingPage() {
                 <Label>{t("tourismTrip.packageTitle")}</Label>
                 <RadioGroup
                   value={effectivePackageType}
-                  onValueChange={(v) => setPackageType(v as TripPackageType)}
+                  onValueChange={(v) => set("packageType", v as TripPackageType)}
                   className="grid gap-3"
                 >
                   <label
@@ -400,9 +482,9 @@ function TripBookingPage() {
                 <div className="space-y-2">
                   <Label>{t("tourismTrip.fullNameLabel")}</Label>
                   <Input
-                    value={standardPassenger.fullName}
+                    value={d.standardPassenger.fullName}
                     onChange={(e) =>
-                      setStandardPassenger((p) => ({ ...p, fullName: e.target.value }))
+                      set("standardPassenger", { ...d.standardPassenger, fullName: e.target.value })
                     }
                   />
                 </div>
@@ -410,12 +492,12 @@ function TripBookingPage() {
                   <Label>{t("tourismTrip.phoneLabel")}</Label>
                   <Input
                     inputMode="tel"
-                    value={standardPassenger.phone}
+                    value={d.standardPassenger.phone}
                     onChange={(e) =>
-                      setStandardPassenger((p) => ({
-                        ...p,
+                      set("standardPassenger", {
+                        ...d.standardPassenger,
                         phone: normalizeDigits(e.target.value),
-                      }))
+                      })
                     }
                   />
                 </div>
@@ -429,7 +511,7 @@ function TripBookingPage() {
                 <div className="rounded-xl border border-dashed border-accent/50 bg-accent/5 p-3 text-sm">
                   {t("tourismTrip.friendsInfoNote")}
                 </div>
-                {friendsPassengers.map((p, i) => (
+                {d.friendsPassengers.map((p, i) => (
                   <div key={i} className="space-y-2 rounded-xl border border-border p-3">
                     <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                       {i === 0
@@ -465,8 +547,8 @@ function TripBookingPage() {
                 <Label>{t("tourismTrip.pickupPointLabel")}</Label>
                 <select
                   className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                  value={pickupPoint}
-                  onChange={(e) => setPickupPoint(e.target.value)}
+                  value={d.pickupPoint}
+                  onChange={(e) => set("pickupPoint", e.target.value)}
                 >
                   <option value="" disabled>
                     {t("tourismTrip.pickupPointLabel")}
@@ -484,8 +566,8 @@ function TripBookingPage() {
               <Label>{t("tourismTrip.senderPhoneLabel")}</Label>
               <Input
                 inputMode="tel"
-                value={senderPhone}
-                onChange={(e) => setSenderPhone(normalizeDigits(e.target.value))}
+                value={d.senderPhone}
+                onChange={(e) => set("senderPhone", normalizeDigits(e.target.value))}
               />
             </div>
 
@@ -502,9 +584,9 @@ function TripBookingPage() {
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setPaymentMethod(m)}
+                    onClick={() => set("paymentMethod", m)}
                     className={`rounded-md border px-3 py-2 text-sm ${
-                      paymentMethod === m
+                      d.paymentMethod === m
                         ? "border-accent bg-accent text-accent-foreground"
                         : "border-input bg-background"
                     }`}
@@ -520,22 +602,31 @@ function TripBookingPage() {
               <Input
                 type="file"
                 accept="image/*"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => pickReceiptFile(e.target.files?.[0] ?? null)}
               />
+              {receiptFile && <p className="text-xs text-muted-foreground">{receiptFile.name}</p>}
             </div>
 
             <Button
               className="btn-gold w-full"
-              disabled={busy || !termsAccepted}
+              disabled={busy || !d.termsAccepted}
               onClick={() => void submit()}
             >
               {busy ? t("tourismTrip.submitting") : t("tourismTrip.submit")}
             </Button>
+
+            <button
+              type="button"
+              onClick={resetDraft}
+              className="w-full text-center text-xs text-muted-foreground underline"
+            >
+              {t("tourismTrip.resetDraft")}
+            </button>
           </div>
         )}
       </div>
 
-      <Dialog open={!termsAccepted && !sent && !isFull} onOpenChange={() => {}}>
+      <Dialog open={!d.termsAccepted && !sent && !isFull} onOpenChange={() => {}}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("tourismTrip.termsTitle")}</DialogTitle>
@@ -551,16 +642,16 @@ function TripBookingPage() {
           <div className="flex items-center gap-2 pt-2">
             <Checkbox
               id="trip-terms-agree"
-              checked={agreeChecked}
-              onCheckedChange={(v) => setAgreeChecked(!!v)}
+              checked={d.agreeChecked}
+              onCheckedChange={(v) => set("agreeChecked", !!v)}
             />
             <Label htmlFor="trip-terms-agree">{t("tourismTrip.termsAgree")}</Label>
           </div>
           <DialogFooter>
             <Button
               className="btn-gold w-full"
-              disabled={!agreeChecked}
-              onClick={() => setTermsAccepted(true)}
+              disabled={!d.agreeChecked}
+              onClick={() => set("termsAccepted", true)}
             >
               {t("tourismTrip.continue")}
             </Button>

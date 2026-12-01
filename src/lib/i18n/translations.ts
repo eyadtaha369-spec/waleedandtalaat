@@ -705,6 +705,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     "tourismTrip.receiptUploadLabel": "صورة إثبات التحويل",
     "tourismTrip.submit": "إرسال الحجز",
     "tourismTrip.submitting": "جارِ الإرسال...",
+    "tourismTrip.resetDraft": "مسح البيانات",
     "tourismTrip.successTitle": "تم استلام طلبك",
     "tourismTrip.successBody":
       "تم استلام طلبك، سيتم مراجعة التحويل وإرسال التأكيد والتذكرة على الواتساب بعد الموافقة.",
@@ -820,6 +821,8 @@ export const translations: Record<Lang, Record<string, string>> = {
     "tripForm.confirmClose": "هل تريد إغلاق هذه الرحلة؟ لن تظهر للطلاب بعد ذلك.",
     "tripForm.savedToast": "تم حفظ الرحلة",
     "tripForm.createdToast": "تم إنشاء الرحلة",
+    "tripForm.draftRestored": "تم استرجاع مسودة غير محفوظة",
+    "tripForm.draftReset": "مسح البيانات",
     "tripForm.editTitle": "تعديل الرحلة",
     "tripForm.createTitle": "رحلة جديدة",
     "tripForm.coverLabel": "صورة الغلاف",
@@ -1585,6 +1588,7 @@ export const translations: Record<Lang, Record<string, string>> = {
     "tourismTrip.receiptUploadLabel": "صورة إثبات التحويل",
     "tourismTrip.submit": "إرسال الحجز",
     "tourismTrip.submitting": "جارِ الإرسال...",
+    "tourismTrip.resetDraft": "مسح البيانات",
     "tourismTrip.successTitle": "تم استلام طلبك",
     "tourismTrip.successBody":
       "تم استلام طلبك، سيتم مراجعة التحويل وإرسال التأكيد والتذكرة على الواتساب بعد الموافقة.",
@@ -1698,6 +1702,8 @@ export const translations: Record<Lang, Record<string, string>> = {
     "tripForm.confirmClose": "هل تريد إغلاق هذه الرحلة؟ لن تظهر للطلاب بعد ذلك.",
     "tripForm.savedToast": "تم حفظ الرحلة",
     "tripForm.createdToast": "تم إنشاء الرحلة",
+    "tripForm.draftRestored": "تم استرجاع مسودة غير محفوظة",
+    "tripForm.draftReset": "مسح البيانات",
     "tripForm.editTitle": "تعديل الرحلة",
     "tripForm.createTitle": "رحلة جديدة",
     "tripForm.coverLabel": "صورة الغلاف",

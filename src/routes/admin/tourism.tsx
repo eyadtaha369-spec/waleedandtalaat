@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
 import { ArrowLeft, Ban, CheckCircle2, FileEdit, MapPin, Pencil, Plus } from "lucide-react";
@@ -64,10 +64,15 @@ function TourismAdminPage() {
       ? urlSearch.tripStatus
       : "all";
 
+  // Only the very first load shows a spinner — a background refresh
+  // (after saving, approving a booking, etc.) must never swap the
+  // mounted list/form out for "loading…" and back.
+  const firstLoadDone = useRef(false);
   const loadTrips = async () => {
-    setLoading(true);
+    if (!firstLoadDone.current) setLoading(true);
     const { data, error } = await supabase.rpc("admin_list_tourism_trips");
-    setLoading(false);
+    if (!firstLoadDone.current) setLoading(false);
+    firstLoadDone.current = true;
     if (error) {
       toast.error(error.message);
       return;

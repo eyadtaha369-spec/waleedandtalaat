@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useLanguage } from "@/hooks/useLanguage";
+import { useFormDraft } from "@/hooks/useFormDraft";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +32,62 @@ const COVER_ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 // anyone sets directly.
 const SELECTABLE_STATUSES: TourismTripStatus[] = ["draft", "active", "closed"];
 
+type TripDraftData = {
+  title: string;
+  subtitle: string;
+  destination: string;
+  description: string;
+  tripDate: string;
+  departureTime: string;
+  returnTime: string;
+  bookingDeadline: string;
+  price: string;
+  maxSeats: string;
+  status: TourismTripStatus;
+  coverImageUrl: string | null;
+  pickupPoints: PickupPoint[];
+  itinerary: ItineraryItem[];
+  includes: string[];
+  excludes: string[];
+  paymentInstructions: string;
+  termsText: string;
+  groupLink: string;
+  friendsActive: boolean;
+  friendsPrice: string;
+  friendsGroupSize: string;
+  friendsOpen: boolean;
+};
+
+function defaultsFromTrip(trip: AdminTourismTrip | null): TripDraftData {
+  return {
+    title: trip?.title ?? "",
+    subtitle: trip?.subtitle ?? "",
+    destination: trip?.destination ?? "",
+    description: trip?.description ?? "",
+    tripDate: trip?.trip_date ?? "",
+    departureTime: trip?.departure_time ?? "",
+    returnTime: trip?.return_time ?? "",
+    bookingDeadline: trip?.booking_deadline ? isoToCairoLocal(trip.booking_deadline) : "",
+    price: trip ? String(trip.price) : "",
+    maxSeats: trip?.max_seats != null ? String(trip.max_seats) : "",
+    status: trip && trip.status !== "full" ? trip.status : "draft",
+    coverImageUrl: trip?.cover_image_url ?? null,
+    pickupPoints: trip?.pickup_points ?? [],
+    itinerary: trip?.itinerary ?? [],
+    includes: trip?.includes ?? [],
+    excludes: trip?.excludes ?? [],
+    paymentInstructions: trip?.payment_instructions ?? "",
+    termsText: trip?.terms?.join("\n") ?? "",
+    // Not part of the trip row (lives in tourism_trip_secrets) — fetched
+    // separately below once we know we're not showing a restored draft.
+    groupLink: "",
+    friendsActive: trip?.is_friends_offer_active ?? false,
+    friendsPrice: trip ? String(trip.friends_price) : "",
+    friendsGroupSize: trip ? String(trip.friends_group_size) : "5",
+    friendsOpen: trip?.is_friends_offer_active ?? false,
+  };
+}
+
 type TripFormProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -44,68 +101,30 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
   const [coverUploading, setCoverUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const [title, setTitle] = useState("");
-  const [subtitle, setSubtitle] = useState("");
-  const [destination, setDestination] = useState("");
-  const [description, setDescription] = useState("");
-  const [tripDate, setTripDate] = useState("");
-  const [departureTime, setDepartureTime] = useState("");
-  const [returnTime, setReturnTime] = useState("");
-  const [bookingDeadline, setBookingDeadline] = useState("");
-  const [price, setPrice] = useState("");
-  const [maxSeats, setMaxSeats] = useState("");
-  const [status, setStatus] = useState<TourismTripStatus>("draft");
-  const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
-  const [pickupPoints, setPickupPoints] = useState<PickupPoint[]>([]);
-  const [itinerary, setItinerary] = useState<ItineraryItem[]>([]);
-  const [includes, setIncludes] = useState<string[]>([]);
-  const [excludes, setExcludes] = useState<string[]>([]);
-  const [paymentInstructions, setPaymentInstructions] = useState("");
-  const [termsText, setTermsText] = useState("");
-  const [groupLink, setGroupLink] = useState("");
-  const [friendsOpen, setFriendsOpen] = useState(false);
-  const [friendsActive, setFriendsActive] = useState(false);
-  const [friendsPrice, setFriendsPrice] = useState("");
-  const [friendsGroupSize, setFriendsGroupSize] = useState("5");
+  const draftKey = trip ? `admin_trip_setup_${trip.id}` : "admin_trip_setup";
+  const draft = useFormDraft<TripDraftData>(draftKey, defaultsFromTrip(trip));
+  const d = draft.value;
+  const set = <K extends keyof TripDraftData>(key: K, value: TripDraftData[K]) =>
+    draft.setValue((prev) => ({ ...prev, [key]: value }));
 
-  // Reset every time the dialog opens — covers both "create" (trip
-  // null) and "edit" (trip given), and never leaks the previous
-  // trip's draft into a different one.
+  // The WhatsApp group link lives in a separate table, not the trip
+  // row, so it isn't part of `defaultsFromTrip` — fetch it once per
+  // edit session, but only when we're NOT showing a restored draft
+  // (which may already hold an in-progress, unsaved edit to it).
   useEffect(() => {
-    if (!open) return;
-    setTitle(trip?.title ?? "");
-    setSubtitle(trip?.subtitle ?? "");
-    setDestination(trip?.destination ?? "");
-    setDescription(trip?.description ?? "");
-    setTripDate(trip?.trip_date ?? "");
-    setDepartureTime(trip?.departure_time ?? "");
-    setReturnTime(trip?.return_time ?? "");
-    setBookingDeadline(trip?.booking_deadline ? isoToCairoLocal(trip.booking_deadline) : "");
-    setPrice(trip ? String(trip.price) : "");
-    setMaxSeats(trip?.max_seats != null ? String(trip.max_seats) : "");
-    setStatus(trip && trip.status !== "full" ? trip.status : "draft");
-    setCoverImageUrl(trip?.cover_image_url ?? null);
-    setPickupPoints(trip?.pickup_points ?? []);
-    setItinerary(trip?.itinerary ?? []);
-    setIncludes(trip?.includes ?? []);
-    setExcludes(trip?.excludes ?? []);
-    setPaymentInstructions(trip?.payment_instructions ?? "");
-    setTermsText(trip?.terms?.join("\n") ?? "");
-    setFriendsActive(trip?.is_friends_offer_active ?? false);
-    setFriendsPrice(trip ? String(trip.friends_price) : "");
-    setFriendsGroupSize(trip ? String(trip.friends_group_size) : "5");
-    setFriendsOpen(trip?.is_friends_offer_active ?? false);
-    setGroupLink("");
-    if (trip) {
-      void supabase
-        .from("tourism_trip_secrets")
-        .select("whatsapp_group_link")
-        .eq("trip_id", trip.id)
-        .maybeSingle()
-        .then(({ data }) => setGroupLink(data?.whatsapp_group_link ?? ""));
-    }
+    if (!trip || draft.restored) return;
+    void supabase
+      .from("tourism_trip_secrets")
+      .select("whatsapp_group_link")
+      .eq("trip_id", trip.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        draft.setValue((prev) => ({ ...prev, groupLink: data?.whatsapp_group_link ?? "" }));
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [trip?.id, draft.restored]);
+
+  const resetDraft = () => draft.clear();
 
   const onCoverPick = async (file: File | null) => {
     if (!file) return;
@@ -127,13 +146,13 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
       return;
     }
     const { data } = supabase.storage.from("tourism-covers").getPublicUrl(path);
-    setCoverImageUrl(data.publicUrl);
+    set("coverImageUrl", data.publicUrl);
   };
 
-  const addPickupPoint = () => setPickupPoints((p) => [...p, { name: "", time: "" }]);
-  const addItineraryRow = () => setItinerary((p) => [...p, { time: "", activity: "" }]);
-  const addIncludeRow = () => setIncludes((p) => [...p, ""]);
-  const addExcludeRow = () => setExcludes((p) => [...p, ""]);
+  const addPickupPoint = () => set("pickupPoints", [...d.pickupPoints, { name: "", time: "" }]);
+  const addItineraryRow = () => set("itinerary", [...d.itinerary, { time: "", activity: "" }]);
+  const addIncludeRow = () => set("includes", [...d.includes, ""]);
+  const addExcludeRow = () => set("excludes", [...d.excludes, ""]);
 
   function move<T>(arr: T[], index: number, dir: -1 | 1): T[] {
     const next = [...arr];
@@ -144,9 +163,9 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
   }
 
   const save = async () => {
-    const trimmedTitle = title.trim();
-    const trimmedDestination = destination.trim();
-    const priceNum = Number(price);
+    const trimmedTitle = d.title.trim();
+    const trimmedDestination = d.destination.trim();
+    const priceNum = Number(d.price);
     if (!trimmedTitle) {
       toast.error(t("tripForm.titleRequired"));
       return;
@@ -155,7 +174,7 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
       toast.error(t("tripForm.destinationRequired"));
       return;
     }
-    if (!tripDate) {
+    if (!d.tripDate) {
       toast.error(t("tripForm.dateRequired"));
       return;
     }
@@ -163,7 +182,7 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
       toast.error(t("tripForm.priceInvalid"));
       return;
     }
-    const maxSeatsNum = Number(maxSeats);
+    const maxSeatsNum = Number(d.maxSeats);
     if (!Number.isInteger(maxSeatsNum) || maxSeatsNum < 1) {
       toast.error(t("tripForm.maxSeatsInvalid"));
       return;
@@ -173,79 +192,100 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
       toast.error(`${t("tripForm.maxSeatsBelowTakenPrefix")} ${currentSeatsTaken}`);
       return;
     }
-    const cleanPickupPoints = pickupPoints
+    const cleanPickupPoints = d.pickupPoints
       .map((p) => ({ name: p.name.trim(), time: p.time.trim() }))
       .filter((p) => p.name !== "");
-    const cleanItinerary = itinerary
+    const cleanItinerary = d.itinerary
       .map((i) => ({ time: i.time.trim(), activity: i.activity.trim() }))
       .filter((i) => i.time !== "" || i.activity !== "");
-    const cleanIncludes = includes.map((s) => s.trim()).filter(Boolean);
-    const cleanExcludes = excludes.map((s) => s.trim()).filter(Boolean);
-    const terms = termsText
+    const cleanIncludes = d.includes.map((s) => s.trim()).filter(Boolean);
+    const cleanExcludes = d.excludes.map((s) => s.trim()).filter(Boolean);
+    const terms = d.termsText
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean);
-    const friendsPriceNum = Number(friendsPrice) || 0;
-    const friendsGroupSizeNum = Number(friendsGroupSize) || 5;
+    const friendsPriceNum = Number(d.friendsPrice) || 0;
+    const friendsGroupSizeNum = Number(d.friendsGroupSize) || 5;
 
-    if (status === "closed" && trip?.status !== "closed") {
+    if (d.status === "closed" && trip?.status !== "closed") {
       if (!window.confirm(t("tripForm.confirmClose"))) return;
     }
 
     setSaving(true);
     const payload = {
       title: trimmedTitle,
-      subtitle: subtitle.trim() || null,
+      subtitle: d.subtitle.trim() || null,
       destination: trimmedDestination,
-      description: description.trim() || null,
-      trip_date: tripDate,
-      departure_time: departureTime.trim() || null,
-      return_time: returnTime.trim() || null,
-      booking_deadline: bookingDeadline ? cairoLocalToIso(bookingDeadline) : null,
+      description: d.description.trim() || null,
+      trip_date: d.tripDate,
+      departure_time: d.departureTime.trim() || null,
+      return_time: d.returnTime.trim() || null,
+      booking_deadline: d.bookingDeadline ? cairoLocalToIso(d.bookingDeadline) : null,
       price_per_person: priceNum,
       max_seats: maxSeatsNum,
-      cover_image_url: coverImageUrl,
+      cover_image_url: d.coverImageUrl,
       pickup_points: cleanPickupPoints,
       itinerary: cleanItinerary,
       includes: cleanIncludes,
       excludes: cleanExcludes,
-      payment_instructions: paymentInstructions.trim() || null,
+      payment_instructions: d.paymentInstructions.trim() || null,
       terms,
-      status,
-      is_friends_offer_active: friendsActive,
+      status: d.status,
+      is_friends_offer_active: d.friendsActive,
       friends_price: friendsPriceNum,
       friends_group_size: friendsGroupSizeNum,
     };
 
-    const { error: tripError } = trip
-      ? await supabase.from("tourism_trips").update(payload).eq("id", trip.id)
-      : await supabase.from("tourism_trips").insert(payload);
-    if (tripError) {
-      setSaving(false);
-      toast.error(tripError.message);
-      return;
-    }
-
-    // The secret link is keyed by trip_id, which only exists after
-    // insert — re-read the trip's own id for a brand-new trip by slug
-    // isn't available here, so the group link is only saved on edit;
-    // an admin sets it right after creating via the Edit dialog.
+    let tripId: string;
     if (trip) {
-      const { error: secretError } = await supabase
-        .from("tourism_trip_secrets")
-        .upsert(
-          { trip_id: trip.id, whatsapp_group_link: groupLink.trim() || null },
-          { onConflict: "trip_id" },
-        );
-      if (secretError) {
+      tripId = trip.id;
+      const { error: tripError } = await supabase
+        .from("tourism_trips")
+        .update(payload)
+        .eq("id", trip.id);
+      if (tripError) {
         setSaving(false);
-        toast.error(secretError.message);
+        toast.error(tripError.message);
         return;
       }
+    } else {
+      const { data: inserted, error: tripError } = await supabase
+        .from("tourism_trips")
+        .insert(payload)
+        .select("id")
+        .single();
+      if (tripError || !inserted) {
+        setSaving(false);
+        toast.error(tripError?.message ?? "Could not create trip");
+        return;
+      }
+      tripId = inserted.id;
+    }
+
+    // Keyed by trip_id either way now — on create, that id only exists
+    // after the insert above, which is also why the WhatsApp link used
+    // to only save on edit; fixed by upserting here regardless.
+    const { error: secretError } = await supabase
+      .from("tourism_trip_secrets")
+      .upsert(
+        { trip_id: tripId, whatsapp_group_link: d.groupLink.trim() || null },
+        { onConflict: "trip_id" },
+      );
+    if (secretError) {
+      setSaving(false);
+      toast.error(secretError.message);
+      return;
     }
 
     setSaving(false);
     toast.success(trip ? t("tripForm.savedToast") : t("tripForm.createdToast"));
+    const savedGroupLink = d.groupLink;
+    draft.clear();
+    // The group link lives outside `defaultsFromTrip` (fetched
+    // separately, only once per trip id) — clear() alone would reset
+    // it to "", so reopening this same trip right after saving (the
+    // component never unmounts) would wrongly show it as empty.
+    draft.setValue((prev) => ({ ...prev, groupLink: savedGroupLink }));
     onOpenChange(false);
     onSaved();
   };
@@ -257,13 +297,22 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
           <DialogTitle>{trip ? t("tripForm.editTitle") : t("tripForm.createTitle")}</DialogTitle>
         </DialogHeader>
 
+        {draft.restored && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-accent/50 bg-accent/5 p-3 text-sm">
+            <span>{t("tripForm.draftRestored")}</span>
+            <Button type="button" size="sm" variant="outline" onClick={resetDraft}>
+              {t("tripForm.draftReset")}
+            </Button>
+          </div>
+        )}
+
         <div className="space-y-4">
           <div className="space-y-2">
             <Label>{t("tripForm.coverLabel")}</Label>
             <div className="flex items-center gap-3">
               <div className="relative h-20 w-32 shrink-0 overflow-hidden rounded-xl border border-border bg-muted">
-                {coverImageUrl ? (
-                  <img src={coverImageUrl} alt="" className="h-full w-full object-cover" />
+                {d.coverImageUrl ? (
+                  <img src={d.coverImageUrl} alt="" className="h-full w-full object-cover" />
                 ) : (
                   <div className="surface-navy h-full w-full" />
                 )}
@@ -284,8 +333,8 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
                 <Upload className="size-4" />{" "}
                 {coverUploading ? t("common.loading") : t("tripForm.coverUpload")}
               </Button>
-              {coverImageUrl && (
-                <Button type="button" variant="ghost" onClick={() => setCoverImageUrl(null)}>
+              {d.coverImageUrl && (
+                <Button type="button" variant="ghost" onClick={() => set("coverImageUrl", null)}>
                   {t("tripForm.coverRemove")}
                 </Button>
               )}
@@ -295,22 +344,22 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>{t("tripForm.titleLabel")}</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+              <Input value={d.title} onChange={(e) => set("title", e.target.value)} />
             </div>
             <div className="space-y-2">
               <Label>{t("tripForm.subtitleLabel")}</Label>
-              <Input value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
+              <Input value={d.subtitle} onChange={(e) => set("subtitle", e.target.value)} />
             </div>
             <div className="space-y-2">
               <Label>{t("tripForm.destinationLabel")}</Label>
-              <Input value={destination} onChange={(e) => setDestination(e.target.value)} />
+              <Input value={d.destination} onChange={(e) => set("destination", e.target.value)} />
             </div>
             <div className="space-y-2">
               <Label>{t("tripForm.statusLabel")}</Label>
               <select
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as TourismTripStatus)}
+                value={d.status}
+                onChange={(e) => set("status", e.target.value as TourismTripStatus)}
               >
                 {SELECTABLE_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -327,8 +376,8 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
           <div className="space-y-2">
             <Label>{t("tripForm.descriptionLabel")}</Label>
             <Textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              value={d.description}
+              onChange={(e) => set("description", e.target.value)}
               rows={3}
             />
           </div>
@@ -336,22 +385,26 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-2">
               <Label>{t("tripForm.dateLabel")}</Label>
-              <Input type="date" value={tripDate} onChange={(e) => setTripDate(e.target.value)} />
+              <Input
+                type="date"
+                value={d.tripDate}
+                onChange={(e) => set("tripDate", e.target.value)}
+              />
             </div>
             <div className="space-y-2">
               <Label>{t("tripForm.departureTimeLabel")}</Label>
               <Input
                 placeholder="05:00 ص"
-                value={departureTime}
-                onChange={(e) => setDepartureTime(e.target.value)}
+                value={d.departureTime}
+                onChange={(e) => set("departureTime", e.target.value)}
               />
             </div>
             <div className="space-y-2">
               <Label>{t("tripForm.returnTimeLabel")}</Label>
               <Input
                 placeholder="10:00 م"
-                value={returnTime}
-                onChange={(e) => setReturnTime(e.target.value)}
+                value={d.returnTime}
+                onChange={(e) => set("returnTime", e.target.value)}
               />
             </div>
           </div>
@@ -362,8 +415,8 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
               <Input
                 type="number"
                 min={0}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
+                value={d.price}
+                onChange={(e) => set("price", e.target.value)}
               />
             </div>
             <div className="space-y-2">
@@ -371,8 +424,8 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
               <Input
                 type="number"
                 min={1}
-                value={maxSeats}
-                onChange={(e) => setMaxSeats(e.target.value)}
+                value={d.maxSeats}
+                onChange={(e) => set("maxSeats", e.target.value)}
               />
               {trip && (
                 <p className="text-xs text-muted-foreground">
@@ -384,26 +437,34 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
               <Label>{t("tripForm.bookingDeadlineLabel")}</Label>
               <Input
                 type="datetime-local"
-                value={bookingDeadline}
-                onChange={(e) => setBookingDeadline(e.target.value)}
+                value={d.bookingDeadline}
+                onChange={(e) => set("bookingDeadline", e.target.value)}
               />
             </div>
           </div>
 
           <ArrayBuilder
             label={t("tripForm.pickupPointsLabel")}
-            rows={pickupPoints}
+            rows={d.pickupPoints}
             onAdd={addPickupPoint}
-            onRemove={(i) => setPickupPoints((p) => p.filter((_, idx) => idx !== i))}
-            onMove={(i, dir) => setPickupPoints((p) => move(p, i, dir))}
+            onRemove={(i) =>
+              set(
+                "pickupPoints",
+                d.pickupPoints.filter((_, idx) => idx !== i),
+              )
+            }
+            onMove={(i, dir) => set("pickupPoints", move(d.pickupPoints, i, dir))}
             renderRow={(row, i) => (
               <>
                 <Input
                   placeholder={t("tripForm.pickupNamePlaceholder")}
                   value={row.name}
                   onChange={(e) =>
-                    setPickupPoints((p) =>
-                      p.map((r, idx) => (idx === i ? { ...r, name: e.target.value } : r)),
+                    set(
+                      "pickupPoints",
+                      d.pickupPoints.map((r, idx) =>
+                        idx === i ? { ...r, name: e.target.value } : r,
+                      ),
                     )
                   }
                 />
@@ -411,8 +472,11 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
                   placeholder={t("tripForm.pickupTimePlaceholder")}
                   value={row.time}
                   onChange={(e) =>
-                    setPickupPoints((p) =>
-                      p.map((r, idx) => (idx === i ? { ...r, time: e.target.value } : r)),
+                    set(
+                      "pickupPoints",
+                      d.pickupPoints.map((r, idx) =>
+                        idx === i ? { ...r, time: e.target.value } : r,
+                      ),
                     )
                   }
                 />
@@ -422,10 +486,15 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
 
           <ArrayBuilder
             label={t("tripForm.itineraryLabel")}
-            rows={itinerary}
+            rows={d.itinerary}
             onAdd={addItineraryRow}
-            onRemove={(i) => setItinerary((p) => p.filter((_, idx) => idx !== i))}
-            onMove={(i, dir) => setItinerary((p) => move(p, i, dir))}
+            onRemove={(i) =>
+              set(
+                "itinerary",
+                d.itinerary.filter((_, idx) => idx !== i),
+              )
+            }
+            onMove={(i, dir) => set("itinerary", move(d.itinerary, i, dir))}
             renderRow={(row, i) => (
               <>
                 <Input
@@ -433,8 +502,9 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
                   placeholder={t("tripForm.itineraryTimePlaceholder")}
                   value={row.time}
                   onChange={(e) =>
-                    setItinerary((p) =>
-                      p.map((r, idx) => (idx === i ? { ...r, time: e.target.value } : r)),
+                    set(
+                      "itinerary",
+                      d.itinerary.map((r, idx) => (idx === i ? { ...r, time: e.target.value } : r)),
                     )
                   }
                 />
@@ -442,8 +512,11 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
                   placeholder={t("tripForm.itineraryActivityPlaceholder")}
                   value={row.activity}
                   onChange={(e) =>
-                    setItinerary((p) =>
-                      p.map((r, idx) => (idx === i ? { ...r, activity: e.target.value } : r)),
+                    set(
+                      "itinerary",
+                      d.itinerary.map((r, idx) =>
+                        idx === i ? { ...r, activity: e.target.value } : r,
+                      ),
                     )
                   }
                 />
@@ -454,42 +527,68 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <StringListBuilder
               label={t("tripForm.includesLabel")}
-              rows={includes}
+              rows={d.includes}
               onAdd={addIncludeRow}
-              onChange={(i, v) => setIncludes((p) => p.map((r, idx) => (idx === i ? v : r)))}
-              onRemove={(i) => setIncludes((p) => p.filter((_, idx) => idx !== i))}
+              onChange={(i, v) =>
+                set(
+                  "includes",
+                  d.includes.map((r, idx) => (idx === i ? v : r)),
+                )
+              }
+              onRemove={(i) =>
+                set(
+                  "includes",
+                  d.includes.filter((_, idx) => idx !== i),
+                )
+              }
             />
             <StringListBuilder
               label={t("tripForm.excludesLabel")}
-              rows={excludes}
+              rows={d.excludes}
               onAdd={addExcludeRow}
-              onChange={(i, v) => setExcludes((p) => p.map((r, idx) => (idx === i ? v : r)))}
-              onRemove={(i) => setExcludes((p) => p.filter((_, idx) => idx !== i))}
+              onChange={(i, v) =>
+                set(
+                  "excludes",
+                  d.excludes.map((r, idx) => (idx === i ? v : r)),
+                )
+              }
+              onRemove={(i) =>
+                set(
+                  "excludes",
+                  d.excludes.filter((_, idx) => idx !== i),
+                )
+              }
             />
           </div>
 
           <div className="space-y-2">
             <Label>{t("tourismAdmin.paymentInstructions")}</Label>
             <Textarea
-              value={paymentInstructions}
-              onChange={(e) => setPaymentInstructions(e.target.value)}
+              value={d.paymentInstructions}
+              onChange={(e) => set("paymentInstructions", e.target.value)}
               rows={3}
             />
           </div>
 
           <div className="space-y-2">
             <Label>{t("tourismAdmin.termsLabel")}</Label>
-            <Textarea value={termsText} onChange={(e) => setTermsText(e.target.value)} rows={5} />
+            <Textarea
+              value={d.termsText}
+              onChange={(e) => set("termsText", e.target.value)}
+              rows={5}
+            />
           </div>
 
-          {trip && (
-            <div className="space-y-2">
-              <Label>{t("tourismAdmin.whatsappGroupLink")}</Label>
-              <Input value={groupLink} onChange={(e) => setGroupLink(e.target.value)} dir="ltr" />
-            </div>
-          )}
+          <div className="space-y-2">
+            <Label>{t("tourismAdmin.whatsappGroupLink")}</Label>
+            <Input
+              value={d.groupLink}
+              onChange={(e) => set("groupLink", e.target.value)}
+              dir="ltr"
+            />
+          </div>
 
-          <Collapsible open={friendsOpen} onOpenChange={setFriendsOpen}>
+          <Collapsible open={d.friendsOpen} onOpenChange={(v) => set("friendsOpen", v)}>
             <CollapsibleTrigger asChild>
               <button
                 type="button"
@@ -500,7 +599,10 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-3 space-y-3 rounded-xl border border-border p-3">
               <div className="flex items-center gap-3">
-                <Switch checked={friendsActive} onCheckedChange={setFriendsActive} />
+                <Switch
+                  checked={d.friendsActive}
+                  onCheckedChange={(v) => set("friendsActive", v)}
+                />
                 <Label>{t("tourismAdmin.friendsOfferToggleLabel")}</Label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -509,8 +611,8 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
                   <Input
                     type="number"
                     min={0}
-                    value={friendsPrice}
-                    onChange={(e) => setFriendsPrice(e.target.value)}
+                    value={d.friendsPrice}
+                    onChange={(e) => set("friendsPrice", e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
@@ -518,8 +620,8 @@ export function TripForm({ open, onOpenChange, trip, onSaved }: TripFormProps) {
                   <Input
                     type="number"
                     min={1}
-                    value={friendsGroupSize}
-                    onChange={(e) => setFriendsGroupSize(e.target.value)}
+                    value={d.friendsGroupSize}
+                    onChange={(e) => set("friendsGroupSize", e.target.value)}
                   />
                 </div>
               </div>

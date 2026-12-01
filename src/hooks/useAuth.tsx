@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { removeCurrentPushSubscription } from "@/lib/push";
@@ -62,12 +62,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionResolved, setSessionResolved] = useState(false);
   const [profileLoading, setProfileLoading] = useState(true);
 
-  const load = async (uid: string | undefined) => {
-    setProfileLoading(true);
+  // load(uid, { silent: true }) never toggles profileLoading — used
+  // for a deliberate background refresh (the public refresh()) where
+  // the caller already has a profile on screen and a loading flash
+  // would be pure noise, not for any auth-state-change path below.
+  const load = async (uid: string | undefined, opts?: { silent?: boolean }) => {
+    const silent = opts?.silent ?? false;
+    if (!silent) setProfileLoading(true);
     if (!uid) {
       setProfile(null);
       setRoles([]);
-      setProfileLoading(false);
+      if (!silent) setProfileLoading(false);
       return;
     }
     const [{ data: p }, { data: r }] = await Promise.all([
@@ -76,15 +81,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ]);
     setProfile((p as Profile) ?? null);
     setRoles((r ?? []).map((x: { role: string }) => x.role));
-    setProfileLoading(false);
+    if (!silent) setProfileLoading(false);
   };
 
+  // onAuthStateChange re-fires on things that have nothing to do with
+  // "who is signed in" — a backgrounded mobile tab refocusing re-emits
+  // SIGNED_IN for the SAME user once its access token has quietly
+  // refreshed, and TOKEN_REFRESHED/USER_UPDATED fire on their own too.
+  // Reloading the profile on every one of those used to flip loading
+  // back to true, which unmounts every guarded page (AdminGuard and
+  // friends render a spinner in its place) and wipes whatever form
+  // state was live. Track the previously-seen uid in a ref (not
+  // `session` state, which this effect's closure would otherwise see
+  // as stale forever, since the effect itself only runs once) so only
+  // an ACTUAL sign-in (uid changed) or sign-out reloads the profile.
+  const lastUidRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      const prevUid = lastUidRef.current;
+      const nextUid = s?.user?.id;
+      lastUidRef.current = nextUid;
       setSession(s);
-      setTimeout(() => void load(s?.user?.id), 0);
+
+      if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
+      if (event === "SIGNED_IN" && prevUid !== undefined && prevUid === nextUid) return;
+
+      setTimeout(() => void load(nextUid), 0);
     });
     void supabase.auth.getSession().then(async ({ data }) => {
+      lastUidRef.current = data.session?.user?.id;
       setSession(data.session);
       await load(data.session?.user?.id);
       setSessionResolved(true);
@@ -101,7 +127,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAdmin: roles.includes("admin"),
     isSupervisor: roles.includes("supervisor"),
     loading: !sessionResolved || profileLoading,
-    refresh: async () => load(session?.user?.id),
+    // Silent — a consumer calling this deliberately (e.g. after saving
+    // their own profile) already has data on screen; no loading flash.
+    refresh: async () => load(session?.user?.id, { silent: true }),
     signOut: async () => {
       // Best-effort — a shared-phone's next student shouldn't keep
       // getting this one's reminders, but a failure here must never

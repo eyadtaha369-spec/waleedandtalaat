@@ -15,7 +15,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
 const TZ = "Africa/Cairo";
-const APP_URL = "https://waleedandtalaat.vercel.app/dashboard";
+const APP_URL = "https://waleedandtalaat.eyadtaha369.workers.dev/dashboard";
 const SERVICE_DOW = new Set([0, 1, 2, 3, 4]); // Sun..Thu
 const DEP_SLOTS = [720, 780, 840, 900, 960, 1020, 1080]; // minutes of day
 const RET_SLOTS = [390, 450, 510, 570];

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { KeyRound, Pencil, Power, ShieldCheck, UserPlus } from "lucide-react";
+import { KeyRound, Pencil, Power, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -14,6 +14,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Table,
   TableBody,
@@ -63,6 +73,8 @@ export function UsersPanel() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState(emptyCreateForm);
+
+  const [deleteTarget, setDeleteTarget] = useState<StaffUser | null>(null);
 
   const [editUser, setEditUser] = useState<StaffUser | null>(null);
   const [editForm, setEditForm] = useState({
@@ -185,6 +197,25 @@ export function UsersPanel() {
     void load();
   };
 
+  const deleteUser = async (u: StaffUser) => {
+    if (u.user_id === currentUser?.id) {
+      toast.error(t("users.cantDeleteSelf"));
+      return;
+    }
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke("manage-staff", {
+      body: { action: "delete", user_id: u.user_id },
+    });
+    setBusy(false);
+    if (error || data?.error) {
+      toast.error(data?.error ?? (await edgeFunctionErrorMessage(error, t("users.deleteError"))));
+      return;
+    }
+    toast.success(t("users.deleted"));
+    setDeleteTarget(null);
+    void load();
+  };
+
   return (
     <section className="rounded-3xl border border-border bg-card p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -267,6 +298,16 @@ export function UsersPanel() {
                       onClick={() => void toggleActive(u)}
                     >
                       <Power className="size-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-destructive hover:text-destructive"
+                      disabled={busy || u.user_id === currentUser?.id}
+                      title={u.user_id === currentUser?.id ? t("users.cantDeleteOwn") : undefined}
+                      onClick={() => setDeleteTarget(u)}
+                    >
+                      <Trash2 className="size-4" />
                     </Button>
                   </div>
                 </TableCell>
@@ -413,6 +454,41 @@ export function UsersPanel() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Delete confirmation */}
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && !busy && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("users.deleteTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget &&
+                t("users.deleteDescription").replace(
+                  "{name}",
+                  deleteTarget.full_name || deleteTarget.email,
+                )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className={buttonVariants({ variant: "destructive" })}
+              disabled={busy}
+              onClick={(e) => {
+                // Deletion is async — never let Radix's default
+                // "close on click" race ahead of a failed request and
+                // hide the error toast behind a dialog that's already gone.
+                e.preventDefault();
+                if (deleteTarget) void deleteUser(deleteTarget);
+              }}
+            >
+              {t("users.delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

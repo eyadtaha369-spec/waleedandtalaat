@@ -469,7 +469,7 @@ export type Database = {
           slot: string;
           kind: string;
           service_date: string;
-          scanned_by: string;
+          scanned_by: string | null;
           scanned_at: string;
           note: string | null;
         };
@@ -479,7 +479,7 @@ export type Database = {
           slot: string;
           kind: string;
           service_date: string;
-          scanned_by: string;
+          scanned_by?: string | null;
           scanned_at?: string;
           note?: string | null;
         };
@@ -489,7 +489,7 @@ export type Database = {
           slot?: string;
           kind?: string;
           service_date?: string;
-          scanned_by?: string;
+          scanned_by?: string | null;
           scanned_at?: string;
           note?: string | null;
         };

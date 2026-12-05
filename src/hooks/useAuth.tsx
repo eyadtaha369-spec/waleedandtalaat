@@ -66,6 +66,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // for a deliberate background refresh (the public refresh()) where
   // the caller already has a profile on screen and a loading flash
   // would be pure noise, not for any auth-state-change path below.
+  // A hung/slow profile fetch must never leave the app on an endless
+  // spinner: give up after 8s and keep whatever profile we already had.
+  const withTimeout = <T,>(p: PromiseLike<T>, ms: number): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timeout")), ms);
+      Promise.resolve(p).then(
+        (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      );
+    });
+
   const load = async (uid: string | undefined, opts?: { silent?: boolean }) => {
     const silent = opts?.silent ?? false;
     if (!silent) setProfileLoading(true);
@@ -75,13 +92,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!silent) setProfileLoading(false);
       return;
     }
-    const [{ data: p }, { data: r }] = await Promise.all([
-      supabase.from("profiles").select("*").eq("id", uid).maybeSingle(),
-      supabase.from("user_roles").select("role").eq("user_id", uid),
-    ]);
-    setProfile((p as Profile) ?? null);
-    setRoles((r ?? []).map((x: { role: string }) => x.role));
-    if (!silent) setProfileLoading(false);
+    try {
+      const [{ data: p }, { data: r }] = await withTimeout(
+        Promise.all([
+          supabase.from("profiles").select("*").eq("id", uid).maybeSingle(),
+          supabase.from("user_roles").select("role").eq("user_id", uid),
+        ]),
+        8000,
+      );
+      setProfile((p as Profile) ?? null);
+      setRoles((r ?? []).map((x: { role: string }) => x.role));
+    } catch {
+      // Network drop / timeout: don't wipe a valid profile; the next auth
+      // event or refresh() retries.
+    } finally {
+      if (!silent) setProfileLoading(false);
+    }
   };
 
   // onAuthStateChange re-fires on things that have nothing to do with
@@ -98,24 +124,79 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastUidRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      const prevUid = lastUidRef.current;
-      const nextUid = s?.user?.id;
-      lastUidRef.current = nextUid;
-      setSession(s);
-
-      if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
-      if (event === "SIGNED_IN" && prevUid !== undefined && prevUid === nextUid) return;
-
-      setTimeout(() => void load(nextUid), 0);
-    });
-    void supabase.auth.getSession().then(async ({ data }) => {
-      lastUidRef.current = data.session?.user?.id;
-      setSession(data.session);
-      await load(data.session?.user?.id);
+    let sub: { subscription: { unsubscribe: () => void } } | undefined;
+    let settled = false;
+    const settle = () => {
+      settled = true;
       setSessionResolved(true);
-    });
-    return () => sub.subscription.unsubscribe();
+    };
+
+    // Never block first paint on the session check: after 5s stop waiting
+    // and treat the visitor as logged-out. A late getSession()/auth event
+    // still updates the state afterwards.
+    const timeout = setTimeout(() => {
+      if (!settled) {
+        setProfileLoading(false);
+        settle();
+      }
+    }, 5000);
+
+    // A corrupted/stale stored token can make getSession() throw or hang
+    // on some mobile WebViews — drop it and continue logged-out.
+    const clearBadAuthStorage = () => {
+      try {
+        for (const store of [localStorage, sessionStorage]) {
+          for (const key of Object.keys(store)) {
+            if (/^sb-.*-auth-token/.test(key)) store.removeItem(key);
+          }
+        }
+      } catch {
+        // storage unavailable — nothing to clear
+      }
+    };
+
+    try {
+      sub = supabase.auth.onAuthStateChange((event, s) => {
+        const prevUid = lastUidRef.current;
+        const nextUid = s?.user?.id;
+        lastUidRef.current = nextUid;
+        setSession(s);
+
+        if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
+        if (event === "SIGNED_IN" && prevUid !== undefined && prevUid === nextUid) return;
+
+        setTimeout(() => void load(nextUid), 0);
+      }).data;
+      void supabase.auth
+        .getSession()
+        .then(async ({ data }) => {
+          lastUidRef.current = data.session?.user?.id;
+          setSession(data.session);
+          await load(data.session?.user?.id);
+        })
+        .catch(() => {
+          clearBadAuthStorage();
+          lastUidRef.current = undefined;
+          setSession(null);
+          setProfile(null);
+          setRoles([]);
+          setProfileLoading(false);
+        })
+        .finally(() => {
+          clearTimeout(timeout);
+          settle();
+        });
+    } catch {
+      clearBadAuthStorage();
+      setProfileLoading(false);
+      clearTimeout(timeout);
+      settle();
+    }
+
+    return () => {
+      clearTimeout(timeout);
+      sub?.subscription.unsubscribe();
+    };
   }, []);
 
   const value: AuthState = {

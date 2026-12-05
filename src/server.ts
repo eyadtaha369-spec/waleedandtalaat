@@ -44,17 +44,33 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
+// SSR/HTML must always revalidate: a cached shell that points at chunk
+// files from an older deploy is exactly how a user ends up on a white
+// screen. (Done here, not via a catch-all _headers rule, because
+// Cloudflare would *merge* it with the /assets immutable rule.)
+function withHtmlCacheHeaders(response: Response): Response {
+  const type = response.headers.get("content-type") ?? "";
+  if (!type.includes("text/html")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", response.status >= 500 ? "no-store" : "no-cache");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      return withHtmlCacheHeaders(await normalizeCatastrophicSsrResponse(response));
     } catch (error) {
       console.error(error);
       return new Response(renderErrorPage(), {
         status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
       });
     }
   },

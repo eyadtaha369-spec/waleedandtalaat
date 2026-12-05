@@ -7,6 +7,15 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 export default defineConfig({
+  // Older Android Chrome / WhatsApp & Facebook in-app WebViews: transpile
+  // modern syntax (??=, ?., class fields...) down so a single unsupported
+  // token can't kill the whole bundle and leave a white screen.
+  vite: {
+    build: {
+      target: ["es2019", "chrome80", "safari13"],
+      cssTarget: ["chrome80", "safari13"],
+    },
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

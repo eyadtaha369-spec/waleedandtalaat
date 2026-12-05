@@ -11,8 +11,8 @@
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
-  --font-display: "Outfit", "Cairo", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Cairo", "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", "Cairo", Tahoma, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Cairo", "Outfit", Tahoma, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

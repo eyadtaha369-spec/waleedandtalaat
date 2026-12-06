@@ -11,7 +11,6 @@ import { useEffect, type ReactNode } from "react";
 import { AppErrorBoundary, RecoveryScreen } from "@/components/AppErrorBoundary";
 import { BOOT_GUARD_SCRIPT } from "@/lib/bootGuardScript";
 import { markAppReady } from "@/lib/recovery";
-import { registerAppServiceWorker } from "@/lib/registerSw";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -118,10 +117,8 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   useEffect(() => {
-    // Hydration finished: dismiss the boot guard and (idle) register the
-    // caching/push service worker.
+    // Hydration finished: dismiss the boot guard.
     markAppReady();
-    registerAppServiceWorker();
   }, []);
 
   return (

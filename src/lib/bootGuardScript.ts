@@ -1,14 +1,27 @@
 // Inline ES5 script injected in <head> BEFORE the app bundle. It must not
-// depend on anything the bundle provides: its whole job is to guarantee
-// that a failed chunk / script error / hung hydration shows a recovery
-// screen instead of a dead white page — and to load web fonts without
-// blocking first paint.
+// depend on anything the bundle provides. Jobs:
+//  1. load web fonts without ever blocking first paint;
+//  2. purge the runtime caches an earlier service worker created;
+//  3. if the app genuinely fails to boot, show an Arabic recovery screen
+//     that ALSO prints what went wrong (so a screenshot is diagnosable)
+//     — but only for definite failures or a very slow boot, never for a
+//     stray runtime error from an extension / in-app browser.
 export const BOOT_GUARD_SCRIPT = `
 (function () {
-  var w = window, d = document, shown = false, el = null;
+  var w = window, d = document, shown = false, el = null, diag = [], slowMs = 45000;
   w.__appReady = false;
 
   function safe(fn) { try { return fn(); } catch (e) {} }
+  function note(s) { if (diag.length < 6) diag.push(String(s).slice(0, 160)); }
+
+  // Old runtime caches (wt-*) from the previous service worker.
+  safe(function () {
+    if (w.caches && caches.keys) {
+      caches.keys().then(function (ks) {
+        ks.forEach(function (k) { if (k.indexOf('wt-') === 0) caches.delete(k); });
+      });
+    }
+  });
 
   function clearAndReload() {
     var done = false;
@@ -31,32 +44,36 @@ export const BOOT_GUARD_SCRIPT = `
     setTimeout(go, 1500);
   }
 
-  function show(msg) {
+  function hide() {
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    el = null; shown = false;
+  }
+  w.__hideBootRecovery = hide;
+
+  function show(title) {
     if (shown || w.__appReady) return;
     shown = true;
     var mount = function () {
+      if (w.__appReady) { shown = false; return; }
       el = d.createElement('div');
       el.setAttribute('dir', 'rtl');
-      el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#101c3a;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:Tahoma,Arial,sans-serif';
+      el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#101c3a;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:Tahoma,Arial,sans-serif;overflow:auto';
+      var info = diag.length ? '<div dir="ltr" style="margin-top:16px;font:11px/1.5 monospace;opacity:.6;text-align:left;word-break:break-all;user-select:text">' + diag.join('<br>').replace(/</g, '&lt;') + '</div>' : '';
       el.innerHTML = '<div style="max-width:340px"><div style="font-size:40px;margin-bottom:8px">\\uD83D\\uDE8C</div>' +
-        '<h1 style="font-size:20px;margin:0 0 8px">' + (msg || '\\u062A\\u0639\\u0630\\u0651\\u0631 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u0635\\u0641\\u062D\\u0629') + '</h1>' +
-        '<p style="font-size:14px;opacity:.85;margin:0 0 18px;line-height:1.7">\\u0627\\u0644\\u0625\\u0646\\u062A\\u0631\\u0646\\u062A \\u0636\\u0639\\u064A\\u0641 \\u0623\\u0648 \\u062D\\u0635\\u0644 \\u062E\\u0644\\u0644 \\u0623\\u062B\\u0646\\u0627\\u0621 \\u0627\\u0644\\u062A\\u062D\\u0645\\u064A\\u0644. \\u0627\\u0636\\u063A\\u0637 \\u0625\\u0639\\u0627\\u062F\\u0629 \\u0627\\u0644\\u062A\\u062D\\u0645\\u064A\\u0644 \\u0648\\u0647\\u0646\\u0645\\u0633\\u062D \\u0627\\u0644\\u0643\\u0627\\u0634 \\u0627\\u0644\\u0642\\u062F\\u064A\\u0645 \\u062A\\u0644\\u0642\\u0627\\u0626\\u064A\\u0627\\u064B.</p>' +
-        '<button id="__boot_reload" style="background:#d4a62a;color:#101c3a;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700">\\u0625\\u0639\\u0627\\u062F\\u0629 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u0635\\u0641\\u062D\\u0629 (Reload)</button></div>';
+        '<h1 style="font-size:20px;margin:0 0 8px">' + title + '</h1>' +
+        '<p style="font-size:14px;opacity:.85;margin:0 0 18px;line-height:1.7">\\u0627\\u0644\\u0625\\u0646\\u062A\\u0631\\u0646\\u062A \\u0628\\u0637\\u064A\\u0621 \\u0623\\u0648 \\u062D\\u0635\\u0644 \\u062E\\u0644\\u0644 \\u0623\\u062B\\u0646\\u0627\\u0621 \\u0627\\u0644\\u062A\\u062D\\u0645\\u064A\\u0644. \\u0645\\u0645\\u0643\\u0646 \\u062A\\u0633\\u062A\\u0646\\u0649 \\u0634\\u0648\\u064A\\u0629 \\u0623\\u0648 \\u062A\\u0639\\u064A\\u062F \\u0627\\u0644\\u062A\\u062D\\u0645\\u064A\\u0644.</p>' +
+        '<button id="__boot_wait" style="background:#d4a62a;color:#101c3a;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;display:block;width:100%;margin-bottom:10px">\\u0643\\u0645\\u0651\\u0644 \\u0627\\u0646\\u062A\\u0638\\u0627\\u0631</button>' +
+        '<button id="__boot_reload" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.45);border-radius:10px;padding:10px 22px;font-size:15px;display:block;width:100%">\\u0625\\u0639\\u0627\\u062F\\u0629 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u0635\\u0641\\u062D\\u0629 (Reload)</button>' + info + '</div>';
       (d.body || d.documentElement).appendChild(el);
-      var b = d.getElementById('__boot_reload');
-      if (b) b.onclick = clearAndReload;
+      var r = d.getElementById('__boot_reload'); if (r) r.onclick = clearAndReload;
+      var k = d.getElementById('__boot_wait');
+      if (k) k.onclick = function () { hide(); setTimeout(function () { show(title); }, 60000); };
     };
     if (d.body) mount(); else d.addEventListener('DOMContentLoaded', mount);
   }
 
-  w.__hideBootRecovery = function () {
-    if (el && el.parentNode) el.parentNode.removeChild(el);
-    el = null; shown = false;
-  };
-
-  // One automatic cache-busting reload per minute for a failed chunk
-  // (typical right after a deploy or a dropped 4G packet), then fall back
-  // to the manual screen so we never reload-loop.
+  // A failed app chunk (typical right after a deploy or a dropped packet):
+  // one cache-busting auto-reload per minute, then the manual screen.
   function autoReloadOnce() {
     var ok = safe(function () {
       var last = Number(sessionStorage.getItem('__boot_reload') || 0);
@@ -64,34 +81,41 @@ export const BOOT_GUARD_SCRIPT = `
       sessionStorage.setItem('__boot_reload', String(Date.now()));
       return true;
     });
-    if (ok) clearAndReload(); else show();
+    if (ok) clearAndReload(); else show('\\u062A\\u0639\\u0630\\u0651\\u0631 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u0635\\u0641\\u062D\\u0629');
   }
 
   w.addEventListener('vite:preloadError', function (e) {
     safe(function () { e.preventDefault(); });
-    if (!w.__appReady) autoReloadOnce(); else show();
+    note('preloadError ' + (e && e.payload && e.payload.message || ''));
+    if (!w.__appReady) autoReloadOnce();
   });
 
   w.addEventListener('error', function (e) {
     var t = e && e.target;
     if (t && t !== w && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) {
       var src = t.src || t.href || '';
-      if (src.indexOf('/assets/') > -1 && !w.__appReady) autoReloadOnce();
+      if (src.indexOf('/assets/') > -1) {
+        note('load failed ' + src.split('/').pop());
+        if (!w.__appReady) autoReloadOnce();
+      }
       return;
     }
-    if (!w.__appReady) show();
+    // Runtime errors are only RECORDED (shown on the recovery screen if the
+    // boot really stalls). Extensions / in-app browsers throw harmless ones.
+    note('err ' + (e && e.message || '') + ' @' + String(e && e.filename || '').split('/').pop() + ':' + (e && e.lineno || ''));
   }, true);
 
-  w.addEventListener('unhandledrejection', function () {
-    if (!w.__appReady) show();
+  w.addEventListener('unhandledrejection', function (e) {
+    note('rej ' + (e && e.reason && (e.reason.message || e.reason) || ''));
   });
 
-  // Hydration that never completes (hung script / killed tab) → recovery.
-  setTimeout(function () { if (!w.__appReady) show(); }, 20000);
+  // Hydration never completing → recovery, but only after a generous wait
+  // so a slow 3G/4G load is not mistaken for a crash.
+  setTimeout(function () {
+    if (!w.__appReady) show('\\u0627\\u0644\\u0635\\u0641\\u062D\\u0629 \\u0628\\u062A\\u0627\\u062E\\u062F \\u0648\\u0642\\u062A \\u0623\\u0637\\u0648\\u0644 \\u0645\\u0646 \\u0627\\u0644\\u0645\\u0639\\u062A\\u0627\\u062F');
+  }, slowMs);
 
-  // Web fonts: inserted from script so they can NEVER block first paint
-  // (a render-blocking <link> to fonts.googleapis.com is what left some
-  // mobile networks on a white page until the request timed out).
+  // Web fonts: inserted from script so they can NEVER block first paint.
   safe(function () {
     var l = d.createElement('link');
     l.rel = 'stylesheet';

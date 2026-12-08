@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { AlertCircle, Hourglass, Loader2 } from "lucide-react";
+import { AlertCircle, Ban, Hourglass, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Logo } from "@/components/Brand";
 import { useLanguage } from "@/hooks/useLanguage";
@@ -25,7 +25,9 @@ type TripPass = {
   passengers: { position: number; full_name: string }[];
 };
 
-type Status = "loading" | "ready" | "not_found" | "fetch_error";
+type Status = "loading" | "ready" | "not_found" | "fetch_error" | "refunded";
+
+type RefundInfo = { title: string; trip_date: string; refund_amount: number };
 
 // QR center emblem: the project crest at ~20% of the 220px QR, well
 // within level-H's error-correction budget. Verified with a jsqr
@@ -40,6 +42,7 @@ function TripPassPage() {
   const { token } = Route.useParams();
   const [status, setStatus] = useState<Status>("loading");
   const [pass, setPass] = useState<TripPass | null>(null);
+  const [refund, setRefund] = useState<RefundInfo | null>(null);
 
   const load = async () => {
     setStatus("loading");
@@ -49,7 +52,18 @@ function TripPassPage() {
         setStatus("fetch_error");
         return;
       }
-      const result = data as (TripPass & { error?: string }) | null;
+      const result = data as (TripPass & { error?: string; refund_amount?: number }) | null;
+      if (result?.error === "refunded") {
+        // Refunded: never keep a QR payload around, show the status instead.
+        setPass(null);
+        setRefund({
+          title: result.title,
+          trip_date: result.trip_date,
+          refund_amount: Number(result.refund_amount ?? 0),
+        });
+        setStatus("refunded");
+        return;
+      }
       if (!result || result.error) {
         setStatus("not_found");
         return;
@@ -65,6 +79,30 @@ function TripPassPage() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  if (status === "refunded" && refund) {
+    return (
+      <main className="surface-navy flex min-h-[calc(100vh-64px)] items-center justify-center px-4 py-12">
+        <div className="w-full max-w-sm rounded-2xl border-2 border-red-500/70 bg-black/30 p-8 text-center text-white shadow-luxe">
+          <Ban className="mx-auto size-12 text-red-400" />
+          <span className="mt-4 inline-block rounded-full bg-red-600 px-4 py-1.5 text-sm font-bold text-white">
+            {t("tourismTrip.refundedBadge")}
+          </span>
+          <p className="mt-4 font-semibold">{refund.title}</p>
+          <p className="text-sm text-white/70">{formatTripDate(refund.trip_date, lang)}</p>
+          <p className="mt-4 text-sm text-white/80">{t("tourismTrip.refundedBody")}</p>
+          <div className="mt-4 rounded-xl border border-white/15 bg-white/5 p-3">
+            <p className="text-xs tracking-widest text-white/60 uppercase">
+              {t("tourismTrip.refundedAmount")}
+            </p>
+            <p className="mt-1 text-xl font-bold">
+              {refund.refund_amount} {t("common.egp")}
+            </p>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (status === "not_found") {
     return (

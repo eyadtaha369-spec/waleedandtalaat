@@ -2,7 +2,7 @@ import type { Lang } from "@/lib/i18n/translations";
 
 export type TripPackageType = "standard" | "friends";
 export type TripPaymentMethod = "instapay" | "wallet";
-export type TripBookingStatus = "pending" | "approved" | "rejected";
+export type TripBookingStatus = "pending" | "approved" | "rejected" | "refunded";
 
 export const PAYMENT_METHODS: TripPaymentMethod[] = ["instapay", "wallet"];
 
@@ -102,5 +102,9 @@ export type AdminTourismTrip = TourismTrip & {
   bookings_approved: number;
   bookings_rejected: number;
   revenue_approved: number;
+  bookings_refunded?: number;
+  revenue_collected?: number;
+  revenue_refunded?: number;
+  revenue_net?: number;
   created_at: string;
 };

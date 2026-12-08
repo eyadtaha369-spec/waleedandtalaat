@@ -101,6 +101,12 @@ export function ScannerPanel() {
 
   const [result, setResult] = useState<ScanResult | null>(null);
   const [tripResult, setTripResult] = useState<TripScanResult | null>(null);
+  // A refunded booking is a hard stop: a red card that stays until the next scan.
+  const [tripRefused, setTripRefused] = useState<{
+    title?: string | undefined;
+    trip_date?: string | undefined;
+    refund_amount?: number | undefined;
+  } | null>(null);
   const [tripToken, setTripToken] = useState<string | null>(null);
   const [tripBoardingBusy, setTripBoardingBusy] = useState(false);
   // Admin-only, defaults off on every load (never persisted, never put
@@ -170,6 +176,7 @@ export function ScannerPanel() {
   // toggling the switch always clears whatever trip card is showing.
   useEffect(() => {
     setTripResult(null);
+    setTripRefused(null);
   }, [testMode]);
 
   useEffect(() => {
@@ -390,6 +397,7 @@ export function ScannerPanel() {
       }
 
       setTripResult(null);
+      setTripRefused(null);
       setResult({
         status: data.status as ScanStatus,
         fullName: data.full_name,
@@ -430,16 +438,35 @@ export function ScannerPanel() {
 
   const handleTripScan = async (token: string) => {
     setTripToken(token);
+    setTripRefused(null);
     const isTest = testModeRef.current;
     const { data, error } = await supabase.rpc(isTest ? "scan_trip_pass_test" : "scan_trip_pass", {
       p_token: token,
     });
     const payload = data as
       | (Omit<TripScanResult, "test_mode"> & { kind: "trip"; test_mode?: boolean })
-      | { error: string; trip_date?: string; title?: string }
+      | {
+          error: string;
+          status?: string;
+          trip_date?: string;
+          title?: string;
+          refund_amount?: number;
+        }
       | null;
     if (error || !payload || "error" in payload) {
       const err = payload && "error" in payload ? payload : null;
+      if (err && (err.status === "refunded" || err.error === "Booking refunded")) {
+        setTripResult(null);
+        setResult(null);
+        setTripToken(null); // nothing to board — block any follow-up boarding call
+        setTripRefused({
+          title: err.title,
+          trip_date: err.trip_date,
+          refund_amount: err.refund_amount,
+        });
+        toast.error(t("scanner.tripRefunded"), { duration: 10000 });
+        return;
+      }
       const message =
         err?.error === "Pass not valid today"
           ? `${t("scanner.tripNotValidTodayPrefix")} ${err.trip_date ? prettyDate(err.trip_date) : ""} ${t("scanner.tripNotValidTodaySuffix")}`
@@ -468,8 +495,11 @@ export function ScannerPanel() {
     });
     setTripBoardingBusy(false);
     if (error || (data as { error?: string } | null)?.error) {
+      const err = (data as { error?: string } | null)?.error;
       toast.error(
-        (data as { error?: string } | null)?.error ?? error?.message ?? t("scanner.scanFailed"),
+        err === "Booking refunded"
+          ? t("scanner.tripRefunded")
+          : (err ?? error?.message ?? t("scanner.scanFailed")),
       );
       return;
     }
@@ -753,7 +783,28 @@ export function ScannerPanel() {
 
         <section className="rounded-3xl border border-border bg-card p-6">
           <h2 className="font-semibold">{t("scanner.lastScan")}</h2>
-          {tripResult ? (
+          {tripRefused ? (
+            <div
+              role="alert"
+              className="mt-4 flex items-center gap-4 rounded-2xl border-4 border-red-700 bg-red-600 p-5 text-white"
+            >
+              <Ban className="size-14 shrink-0" />
+              <div>
+                <p className="text-xl font-extrabold">{t("scanner.tripRefunded")}</p>
+                {tripRefused.title && (
+                  <p className="mt-1 text-sm opacity-90">
+                    {tripRefused.title}
+                    {tripRefused.trip_date ? ` · ${prettyDate(tripRefused.trip_date)}` : ""}
+                  </p>
+                )}
+                {tripRefused.refund_amount !== undefined && (
+                  <p className="mt-1 text-sm font-semibold">
+                    {t("tourismTrip.refundedAmount")}: {tripRefused.refund_amount} {t("common.egp")}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : tripResult ? (
             <TripResultCard
               result={tripResult}
               t={t}

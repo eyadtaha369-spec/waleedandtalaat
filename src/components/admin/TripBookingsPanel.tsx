@@ -2,13 +2,22 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
-import { Check, Download, Printer, X } from "lucide-react";
+import { Check, Download, Printer, RotateCcw, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useLanguage } from "@/hooks/useLanguage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -49,6 +58,9 @@ type TripBookingRow = {
   receipt_path: string;
   pass_token: string;
   pickup_point: string | null;
+  refund_amount: number;
+  refunded_at: string | null;
+  refund_reason: string | null;
   created_at: string;
   trip_booking_passengers: TripPassengerRow[];
 };
@@ -105,7 +117,8 @@ export function TripBookingsPanel({
   const statusFilter: StatusFilter =
     statusFilterRaw === "pending" ||
     statusFilterRaw === "approved" ||
-    statusFilterRaw === "rejected"
+    statusFilterRaw === "rejected" ||
+    statusFilterRaw === "refunded"
       ? statusFilterRaw
       : "all";
   const setStatusFilter = (v: StatusFilter) => setUrlParam({ status: v });
@@ -203,6 +216,46 @@ export function TripBookingsPanel({
     if (status === "approved") sendWhatsApp(booking);
   };
 
+  // ── Refund (admin decides the amount case by case: 0 … amount paid) ──
+  const [refundTarget, setRefundTarget] = useState<TripBookingRow | null>(null);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [refundBusy, setRefundBusy] = useState(false);
+
+  const openRefund = (b: TripBookingRow) => {
+    setRefundTarget(b);
+    setRefundAmount(String(Number(b.amount))); // convenience default, fully editable
+    setRefundReason("");
+  };
+
+  const refundAmountNum = Number(refundAmount.replace(",", "."));
+  const refundAmountValid =
+    refundTarget !== null &&
+    refundAmount.trim() !== "" &&
+    Number.isFinite(refundAmountNum) &&
+    refundAmountNum >= 0 &&
+    refundAmountNum <= Number(refundTarget.amount);
+
+  const submitRefund = async () => {
+    if (!refundTarget || !refundAmountValid || refundBusy) return;
+    setRefundBusy(true);
+    const { data, error } = await supabase.rpc("refund_trip_booking", {
+      p_booking_id: refundTarget.id,
+      p_refund_amount: refundAmountNum,
+      p_reason: refundReason.trim(),
+    });
+    setRefundBusy(false);
+    const serverError = (data as { error?: string } | null)?.error;
+    if (error || serverError) {
+      toast.error(serverError ?? error?.message ?? t("tourismAdmin.actionFailed"));
+      return;
+    }
+    toast.success(t("tourismAdmin.refundDone"));
+    setRefundTarget(null);
+    await loadBookings();
+    onTripChanged(); // seat freed → trip may flip full → active; totals refresh
+  };
+
   // Seats taken is always derived live from this trip's own bookings
   // — never from a possibly-stale trip.seats_taken prop — so the
   // counter here reacts the instant an approve/reject changes it.
@@ -218,6 +271,11 @@ export function TripBookingsPanel({
     const pending = bookings.filter((b) => b.status === "pending").length;
     const approved = bookings.filter((b) => b.status === "approved");
     const rejected = bookings.filter((b) => b.status === "rejected").length;
+    const refundedList = bookings.filter((b) => b.status === "refunded");
+    const collected = bookings
+      .filter((b) => b.status === "approved" || b.status === "refunded")
+      .reduce((sum, b) => sum + Number(b.amount), 0);
+    const refundedTotal = refundedList.reduce((sum, b) => sum + Number(b.refund_amount), 0);
     const approvedSeats = approved.reduce((sum, b) => sum + b.trip_booking_passengers.length, 0);
     const approvedRevenue = approved.reduce((sum, b) => sum + Number(b.amount), 0);
     return {
@@ -225,6 +283,10 @@ export function TripBookingsPanel({
       pending,
       approvedCount: approved.length,
       rejected,
+      refundedCount: refundedList.length,
+      collected,
+      refundedTotal,
+      netRevenue: collected - refundedTotal,
       approvedSeats,
       approvedRevenue,
     };
@@ -246,7 +308,11 @@ export function TripBookingsPanel({
 
   const manifestBookings = useMemo(
     () =>
-      bookings.filter((b) => (includePending ? b.status !== "rejected" : b.status === "approved")),
+      bookings.filter((b) =>
+        includePending
+          ? b.status === "pending" || b.status === "approved"
+          : b.status === "approved",
+      ),
     [bookings, includePending],
   );
 
@@ -314,6 +380,19 @@ export function TripBookingsPanel({
     <div className="space-y-6">
       <style>{"@media print { @page { size: A4; margin: 12mm; } }"}</style>
 
+      <RefundDialog
+        booking={refundTarget}
+        amount={refundAmount}
+        reason={refundReason}
+        busy={refundBusy}
+        valid={refundAmountValid}
+        t={t}
+        onAmount={setRefundAmount}
+        onReason={setRefundReason}
+        onCancel={() => setRefundTarget(null)}
+        onConfirm={() => void submitRefund()}
+      />
+
       <div className="print:hidden">
         <div className="rounded-3xl border border-border bg-card p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -343,9 +422,21 @@ export function TripBookingsPanel({
           <StatTile label={t("tourismAdmin.pendingCount")} value={counts.pending} />
           <StatTile label={t("tourismAdmin.approvedCount")} value={counts.approvedCount} />
           <StatTile label={t("tourismAdmin.rejectedCount")} value={counts.rejected} />
+          <StatTile label={t("tourismAdmin.refundedCount")} value={counts.refundedCount} />
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <StatTile
-            label={t("tourismAdmin.approvedRevenue")}
-            value={`${counts.approvedRevenue} ${t("common.egp")}`}
+            label={t("tourismAdmin.totalCollected")}
+            value={`${counts.collected} ${t("common.egp")}`}
+          />
+          <StatTile
+            label={t("tourismAdmin.totalRefunded")}
+            value={`${counts.refundedTotal} ${t("common.egp")}`}
+          />
+          <StatTile
+            label={t("tourismAdmin.netRevenue")}
+            value={`${counts.netRevenue} ${t("common.egp")}`}
             accent
           />
         </div>
@@ -370,6 +461,7 @@ export function TripBookingsPanel({
               <option value="pending">{t("tourismAdmin.filterStatusPending")}</option>
               <option value="approved">{t("tourismAdmin.filterStatusApproved")}</option>
               <option value="rejected">{t("tourismAdmin.filterStatusRejected")}</option>
+              <option value="refunded">{t("tourismAdmin.filterStatusRefunded")}</option>
             </select>
             <Input
               placeholder={t("tourismAdmin.searchPlaceholder")}
@@ -404,6 +496,7 @@ export function TripBookingsPanel({
                         onReject={() => void review(b, "rejected")}
                         onViewReceipt={() => void viewReceipt(b.receipt_path)}
                         onSendWhatsApp={() => sendWhatsApp(b)}
+                        onRefund={() => openRefund(b)}
                       />
                     ))}
                   </div>
@@ -423,6 +516,7 @@ export function TripBookingsPanel({
                         onReject={() => void review(b, "rejected")}
                         onViewReceipt={() => void viewReceipt(b.receipt_path)}
                         onSendWhatsApp={() => sendWhatsApp(b)}
+                        onRefund={() => openRefund(b)}
                       />
                     ))}
                   </div>
@@ -479,6 +573,7 @@ export function TripBookingsPanel({
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={b.status} t={t} />
+                          <RefundNote booking={b} t={t} />
                         </TableCell>
                         <TableCell>
                           <Button
@@ -512,9 +607,19 @@ export function TripBookingsPanel({
                               </>
                             )}
                             {b.status === "approved" && (
-                              <Button size="sm" variant="outline" onClick={() => sendWhatsApp(b)}>
-                                {t("tourismAdmin.sendWhatsapp")}
-                              </Button>
+                              <>
+                                <Button size="sm" variant="outline" onClick={() => sendWhatsApp(b)}>
+                                  {t("tourismAdmin.sendWhatsapp")}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="border-destructive text-destructive"
+                                  onClick={() => openRefund(b)}
+                                >
+                                  <RotateCcw className="size-4" /> {t("tourismAdmin.refund")}
+                                </Button>
+                              </>
                             )}
                           </div>
                         </TableCell>
@@ -595,6 +700,7 @@ export function TripBookingsPanel({
 function bookingStatusLabel(status: TripBookingStatus, t: (key: string) => string): string {
   if (status === "pending") return t("tourismAdmin.filterStatusPending");
   if (status === "approved") return t("tourismAdmin.filterStatusApproved");
+  if (status === "refunded") return t("tourismAdmin.filterStatusRefunded");
   return t("tourismAdmin.filterStatusRejected");
 }
 
@@ -629,6 +735,10 @@ function StatusBadge({ status, t }: { status: TripBookingStatus; t: (key: string
       label: t("tourismAdmin.filterStatusRejected"),
       className: "bg-destructive text-destructive-foreground",
     },
+    refunded: {
+      label: t("tourismAdmin.filterStatusRefunded"),
+      className: "bg-violet-600 text-white",
+    },
   };
   const c = config[status];
   return <Badge className={c.className}>{c.label}</Badge>;
@@ -642,6 +752,7 @@ function FriendsCard({
   onReject,
   onViewReceipt,
   onSendWhatsApp,
+  onRefund,
 }: {
   booking: TripBookingRow;
   t: (key: string) => string;
@@ -650,6 +761,7 @@ function FriendsCard({
   onReject: () => void;
   onViewReceipt: () => void;
   onSendWhatsApp: () => void;
+  onRefund: () => void;
 }) {
   const passengers = [...booking.trip_booking_passengers].sort((a, b) => a.position - b.position);
   return (
@@ -678,6 +790,7 @@ function FriendsCard({
         {PAYMENT_METHOD_LABELS[booking.payment_method]} · {booking.amount} {t("common.egp")}
         {booking.pickup_point && ` · ${booking.pickup_point}`}
       </p>
+      <RefundNote booking={booking} t={t} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={onViewReceipt}>
           {t("tourismAdmin.viewReceipt")}
@@ -693,9 +806,19 @@ function FriendsCard({
           </>
         )}
         {booking.status === "approved" && (
-          <Button size="sm" variant="outline" onClick={onSendWhatsApp}>
-            {t("tourismAdmin.sendWhatsapp")}
-          </Button>
+          <>
+            <Button size="sm" variant="outline" onClick={onSendWhatsApp}>
+              {t("tourismAdmin.sendWhatsapp")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-destructive text-destructive"
+              onClick={onRefund}
+            >
+              <RotateCcw className="size-4" /> {t("tourismAdmin.refund")}
+            </Button>
+          </>
         )}
       </div>
     </div>
@@ -710,6 +833,7 @@ function StandardRow({
   onReject,
   onViewReceipt,
   onSendWhatsApp,
+  onRefund,
 }: {
   booking: TripBookingRow;
   t: (key: string) => string;
@@ -718,6 +842,7 @@ function StandardRow({
   onReject: () => void;
   onViewReceipt: () => void;
   onSendWhatsApp: () => void;
+  onRefund: () => void;
 }) {
   const lead = leadOf(booking);
   return (
@@ -731,6 +856,7 @@ function StandardRow({
         </p>
       </div>
       <StatusBadge status={booking.status} t={t} />
+      <RefundNote booking={booking} t={t} />
       <Button size="sm" variant="outline" onClick={onViewReceipt}>
         {t("tourismAdmin.viewReceipt")}
       </Button>
@@ -745,10 +871,122 @@ function StandardRow({
         </>
       )}
       {booking.status === "approved" && (
-        <Button size="sm" variant="outline" onClick={onSendWhatsApp}>
-          {t("tourismAdmin.sendWhatsapp")}
-        </Button>
+        <>
+          <Button size="sm" variant="outline" onClick={onSendWhatsApp}>
+            {t("tourismAdmin.sendWhatsapp")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-destructive text-destructive"
+            onClick={onRefund}
+          >
+            <RotateCcw className="size-4" /> {t("tourismAdmin.refund")}
+          </Button>
+        </>
       )}
     </div>
+  );
+}
+
+function RefundNote({ booking, t }: { booking: TripBookingRow; t: (key: string) => string }) {
+  if (booking.status !== "refunded") return null;
+  return (
+    <p className="mt-1 text-xs text-violet-600" title={booking.refund_reason ?? undefined}>
+      {t("tourismAdmin.refundedLine")}: {Number(booking.refund_amount)} {t("common.egp")}
+      {booking.refund_reason ? ` · ${booking.refund_reason}` : ""}
+    </p>
+  );
+}
+
+function RefundDialog({
+  booking,
+  amount,
+  reason,
+  busy,
+  valid,
+  t,
+  onAmount,
+  onReason,
+  onCancel,
+  onConfirm,
+}: {
+  booking: TripBookingRow | null;
+  amount: string;
+  reason: string;
+  busy: boolean;
+  valid: boolean;
+  t: (key: string) => string;
+  onAmount: (v: string) => void;
+  onReason: (v: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const lead = booking ? leadOf(booking) : undefined;
+  return (
+    <Dialog open={booking !== null} onOpenChange={(open) => !open && !busy && onCancel()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("tourismAdmin.refundTitle")}</DialogTitle>
+          <DialogDescription>{t("tourismAdmin.refundAmountHint")}</DialogDescription>
+        </DialogHeader>
+        {booking && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-border p-3 text-sm">
+              <p className="font-semibold">{lead?.full_name ?? "—"}</p>
+              <p className="text-xs text-muted-foreground">{lead?.phone ?? "—"}</p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                {t("tourismAdmin.refundSeats")}: {booking.trip_booking_passengers.length} ·{" "}
+                {t("tourismAdmin.refundPaid")}:{" "}
+                <span className="font-bold text-foreground">
+                  {Number(booking.amount)} {t("common.egp")}
+                </span>
+              </p>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium" htmlFor="refund-amount">
+                {t("tourismAdmin.refundAmountLabel")}
+              </label>
+              <Input
+                id="refund-amount"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={Number(booking.amount)}
+                step="0.01"
+                value={amount}
+                onChange={(e) => onAmount(e.target.value)}
+              />
+              {!valid && amount.trim() !== "" && (
+                <p className="text-xs text-destructive">{t("tourismAdmin.refundInvalidAmount")}</p>
+              )}
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium" htmlFor="refund-reason">
+                {t("tourismAdmin.refundReasonLabel")}
+              </label>
+              <Textarea
+                id="refund-reason"
+                rows={2}
+                value={reason}
+                placeholder={t("tourismAdmin.refundReasonPlaceholder")}
+                onChange={(e) => onReason(e.target.value)}
+              />
+            </div>
+            <p className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm font-medium text-destructive">
+              {t("tourismAdmin.refundWarning")}
+            </p>
+          </div>
+        )}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={busy} onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+          <Button variant="destructive" disabled={busy || !valid} onClick={onConfirm}>
+            {t("tourismAdmin.refundConfirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

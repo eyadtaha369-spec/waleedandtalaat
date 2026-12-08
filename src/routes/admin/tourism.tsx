@@ -236,9 +236,13 @@ function TourismAdminPage() {
                       </div>
                       <div>
                         <p className="font-bold">
-                          {trip.revenue_approved} {t("common.egp")}
+                          {trip.revenue_net ?? trip.revenue_approved} {t("common.egp")}
                         </p>
-                        <p className="text-muted-foreground">{t("tourismAdmin.approvedRevenue")}</p>
+                        <p className="text-muted-foreground">
+                          {trip.revenue_refunded
+                            ? `${t("tourismAdmin.netRevenue")} (−${trip.revenue_refunded})`
+                            : t("tourismAdmin.approvedRevenue")}
+                        </p>
                       </div>
                     </div>
 

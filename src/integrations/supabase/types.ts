@@ -610,6 +610,10 @@ export type Database = {
           reviewed_at: string | null;
           created_at: string;
           pickup_point: string | null;
+          refund_amount: number;
+          refunded_at: string | null;
+          refund_reason: string | null;
+          refunded_by: string | null;
         };
         Insert: {
           id?: string;
@@ -625,6 +629,10 @@ export type Database = {
           reviewed_at?: string | null;
           created_at?: string;
           pickup_point?: string | null;
+          refund_amount?: number;
+          refunded_at?: string | null;
+          refund_reason?: string | null;
+          refunded_by?: string | null;
         };
         Update: {
           id?: string;
@@ -640,6 +648,10 @@ export type Database = {
           reviewed_at?: string | null;
           created_at?: string;
           pickup_point?: string | null;
+          refund_amount?: number;
+          refunded_at?: string | null;
+          refund_reason?: string | null;
+          refunded_by?: string | null;
         };
         Relationships: [];
       };
@@ -1279,6 +1291,10 @@ export type Database = {
       };
       review_trip_booking: {
         Args: { p_booking_id: string; p_status: string };
+        Returns: Json;
+      };
+      refund_trip_booking: {
+        Args: { p_booking_id: string; p_refund_amount: number; p_reason?: string };
         Returns: Json;
       };
       list_open_tourism_trips: {

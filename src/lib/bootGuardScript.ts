@@ -88,7 +88,7 @@ export const BOOT_GUARD_SCRIPT = `
   w.addEventListener('vite:preloadError', function (e) {
     safe(function () { e.preventDefault(); });
     note('preloadError ' + (e && e.payload && e.payload.message || ''));
-    if (!w.__appReady) autoReloadOnce();
+    autoReloadOnce(); // also AFTER boot: a tab left open across a deploy
   });
 
   w.addEventListener('error', function (e) {
@@ -97,7 +97,7 @@ export const BOOT_GUARD_SCRIPT = `
       var src = t.src || t.href || '';
       if (src.indexOf('/assets/') > -1) {
         note('load failed ' + src.split('/').pop());
-        if (!w.__appReady) autoReloadOnce();
+        autoReloadOnce();
       }
       return;
     }

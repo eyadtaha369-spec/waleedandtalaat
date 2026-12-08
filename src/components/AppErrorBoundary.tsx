@@ -1,10 +1,21 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { clearAppCachesAndReload } from "@/lib/recovery";
+import { useEffect } from "react";
+import {
+  autoReloadOncePerMinute,
+  clearAppCachesAndReload,
+  describeError,
+  isChunkLoadError,
+} from "@/lib/recovery";
 import { reportLovableError } from "@/lib/lovable-error-reporting";
 
 // Inline styles on purpose: this screen has to render even when the CSS
 // bundle itself is what failed to load.
-export function RecoveryScreen({ onRetry }: { onRetry?: () => void }) {
+export function RecoveryScreen({ onRetry, error }: { onRetry?: () => void; error?: unknown }) {
+  const chunkError = error !== undefined && isChunkLoadError(error);
+  // Stale tab after a deploy: reload by itself (once a minute at most).
+  useEffect(() => {
+    if (chunkError) autoReloadOncePerMinute();
+  }, [chunkError]);
   return (
     <div
       dir="rtl"
@@ -40,6 +51,20 @@ export function RecoveryScreen({ onRetry }: { onRetry?: () => void }) {
         >
           إعادة تحميل الصفحة (Reload)
         </button>
+        {error !== undefined && (
+          <p
+            dir="ltr"
+            style={{
+              marginTop: 16,
+              font: "11px/1.5 monospace",
+              opacity: 0.55,
+              wordBreak: "break-all",
+              userSelect: "text",
+            }}
+          >
+            {describeError(error)}
+          </p>
+        )}
         {onRetry && (
           <div style={{ marginTop: 12 }}>
             <button
@@ -62,13 +87,13 @@ export function RecoveryScreen({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-type State = { failed: boolean };
+type State = { failed: boolean; error?: unknown };
 
 export class AppErrorBoundary extends Component<{ children: ReactNode }, State> {
   override state: State = { failed: false };
 
-  static getDerivedStateFromError(): State {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): State {
+    return { failed: true, error };
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
@@ -78,7 +103,9 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, State> 
 
   override render() {
     if (this.state.failed) {
-      return <RecoveryScreen onRetry={() => this.setState({ failed: false })} />;
+      return (
+        <RecoveryScreen error={this.state.error} onRetry={() => this.setState({ failed: false })} />
+      );
     }
     return this.props.children;
   }

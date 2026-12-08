@@ -30,3 +30,33 @@ export function markAppReady(): void {
     // ignore
   }
 }
+
+// A stale tab (opened before a deploy) asking for a chunk that no longer
+// exists. Reloading fixes it; nothing else will.
+export function isChunkLoadError(error: unknown): boolean {
+  const msg = String((error as { message?: unknown } | null)?.message ?? error ?? "");
+  return /dynamically imported module|importing a module script failed|error loading dynamically|loading chunk|failed to fetch dynamically|ChunkLoadError|preload/i.test(
+    msg,
+  );
+}
+
+// At most one automatic reload per minute (shared with the boot guard), so a
+// genuinely broken build can never put a phone into a reload loop.
+export function autoReloadOncePerMinute(): boolean {
+  try {
+    const last = Number(sessionStorage.getItem("__boot_reload") || 0);
+    if (Date.now() - last < 60000) return false;
+    sessionStorage.setItem("__boot_reload", String(Date.now()));
+  } catch {
+    return false;
+  }
+  void clearAppCachesAndReload();
+  return true;
+}
+
+export function describeError(error: unknown): string {
+  const e = error as { name?: unknown; message?: unknown } | null;
+  const text =
+    e && (e.message || e.name) ? `${e.name ?? "Error"}: ${e.message ?? ""}` : String(error ?? "");
+  return text.slice(0, 200);
+}

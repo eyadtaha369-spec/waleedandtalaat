@@ -51,6 +51,7 @@ function ErrorComponent({ error, reset }: { error: unknown; reset: () => void })
 
   return (
     <RecoveryScreen
+      error={error}
       onRetry={() => {
         router.invalidate();
         reset();

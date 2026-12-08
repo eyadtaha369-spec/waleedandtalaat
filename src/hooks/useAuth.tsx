@@ -3,6 +3,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { removeCurrentPushSubscription } from "@/lib/push";
 import { clearSessionState } from "@/hooks/usePersistentState";
+import { clearPassCache, readPassCache, writePassCache } from "@/lib/passCache";
 
 // A shared-device collections form shouldn't hand the next person who
 // logs in whatever name/amount the previous one typed.
@@ -43,6 +44,33 @@ type AuthState = {
 };
 
 const AuthContext = createContext<AuthState | null>(null);
+
+// Reads the persisted supabase session synchronously (no network, no
+// refresh) so a returning student can be shown their cached pass at once.
+function readStoredSession(): Session | null {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && /^sb-.*-auth-token$/.test(key)) {
+        const parsed = JSON.parse(localStorage.getItem(key) ?? "null") as Session | null;
+        if (parsed?.user?.id && parsed.refresh_token) return parsed;
+      }
+    }
+  } catch {
+    // storage unavailable / corrupted — behave as logged out
+  }
+  return null;
+}
+
+function isNetworkAuthError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string; status?: number } | null;
+  if (!e) return false;
+  return (
+    e.name === "AuthRetryableFetchError" ||
+    e.status === 0 ||
+    /fetch|network|timeout|abort/i.test(e.message ?? "")
+  );
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -87,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const silent = opts?.silent ?? false;
     if (!silent) setProfileLoading(true);
     if (!uid) {
+      clearPassCache();
       setProfile(null);
       setRoles([]);
       if (!silent) setProfileLoading(false);
@@ -100,8 +129,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ]),
         8000,
       );
+      const nextRoles = (r ?? []).map((x: { role: string }) => x.role);
       setProfile((p as Profile) ?? null);
-      setRoles((r ?? []).map((x: { role: string }) => x.role));
+      setRoles(nextRoles);
+      if (p) writePassCache({ uid, profile: p as Profile, roles: nextRoles });
     } catch {
       // Network drop / timeout: don't wipe a valid profile; the next auth
       // event or refresh() retries.
@@ -122,6 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // as stale forever, since the effect itself only runs once) so only
   // an ACTUAL sign-in (uid changed) or sign-out reloads the profile.
   const lastUidRef = useRef<string | undefined>(undefined);
+  const profileRef = useRef<Profile | null>(null);
+  profileRef.current = profile;
 
   useEffect(() => {
     let sub: { subscription: { unsubscribe: () => void } } | undefined;
@@ -135,7 +168,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // and treat the visitor as logged-out. A late getSession()/auth event
     // still updates the state afterwards.
     const timeout = setTimeout(() => {
-      if (!settled) {
+      // With a stored session the visitor is NOT logged out — they are just
+      // on a slow network; never bounce them to the login screen for that.
+      if (!settled && !readStoredSession()) {
         setProfileLoading(false);
         settle();
       }
@@ -155,6 +190,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
 
+    // Offline-first boot: a returning student whose profile is cached gets
+    // their pass immediately; everything below then revalidates silently.
+    const cached = readPassCache();
+    const stored = readStoredSession();
+    const optimistic = !!(cached && stored && stored.user.id === cached.uid);
+    if (optimistic && cached && stored) {
+      lastUidRef.current = cached.uid;
+      setSession(stored);
+      setProfile(cached.profile);
+      setRoles(cached.roles);
+      setProfileLoading(false);
+      settle();
+    }
+
     try {
       sub = supabase.auth.onAuthStateChange((event, s) => {
         const prevUid = lastUidRef.current;
@@ -162,6 +211,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         lastUidRef.current = nextUid;
         setSession(s);
 
+        if (event === "TOKEN_REFRESHED" && nextUid && !profileRef.current) {
+          setTimeout(() => void load(nextUid, { silent: true }), 0);
+        }
         if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
         if (event === "SIGNED_IN" && prevUid !== undefined && prevUid === nextUid) return;
 
@@ -169,12 +221,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }).data;
       void supabase.auth
         .getSession()
-        .then(async ({ data }) => {
+        .then(async ({ data, error }) => {
+          // Couldn't reach the server to refresh an expired token: keep the
+          // cached signed-in view; the auto-refresh loop retries on its own.
+          if (!data.session && error && isNetworkAuthError(error)) {
+            const keep = readStoredSession();
+            if (keep) {
+              lastUidRef.current = keep.user.id;
+              setSession(keep);
+              setProfileLoading(false);
+              return;
+            }
+          }
           lastUidRef.current = data.session?.user?.id;
           setSession(data.session);
+          if (optimistic && data.session) {
+            void load(data.session.user.id, { silent: true });
+            return;
+          }
           await load(data.session?.user?.id);
         })
         .catch(() => {
+          if (optimistic) return;
           clearBadAuthStorage();
           lastUidRef.current = undefined;
           setSession(null);
@@ -217,6 +285,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // block the actual sign-out.
       await removeCurrentPushSubscription().catch(() => undefined);
       for (const key of COLLECTIONS_SESSION_KEYS) clearSessionState(key);
+      clearPassCache();
       await supabase.auth.signOut({ scope: "local" });
       setProfile(null);
       setRoles([]);

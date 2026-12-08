@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
 import { withRetry } from '@/lib/fetchRetry';
+import { proxiedBaseUrl, withProxyFallback } from '@/lib/supabaseProxy';
 
 function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith('sb_publishable_') || value.startsWith('sb_secret_');
@@ -45,11 +46,17 @@ function createSupabaseClient() {
     throw new Error(message);
   }
 
-  return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  // Keep the storage key derived from the REAL project ref. supabase-js
+  // derives it from the URL hostname, which would change once we point at
+  // our own origin and silently sign every student out.
+  const projectRef = new URL(SUPABASE_URL).hostname.split('.')[0];
+
+  return createClient<Database>(proxiedBaseUrl(SUPABASE_URL), SUPABASE_PUBLISHABLE_KEY, {
     global: {
-      fetch: withRetry(createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY)),
+      fetch: withRetry(withProxyFallback(createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY), SUPABASE_URL)),
     },
     auth: {
+      storageKey: `sb-${projectRef}-auth-token`,
       storage: brokeredPreviewStorage(),
       persistSession: true,
       autoRefreshToken: true,

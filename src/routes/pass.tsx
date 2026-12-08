@@ -20,6 +20,7 @@ import {
 import { subscriptionBadge } from "@/lib/subscription";
 import { formatLocalizedDate, formatSlotLabel } from "@/lib/i18n/dateFormat";
 import { useMyPaymentBlock } from "@/hooks/useMyPaymentBlock";
+import { readPassCache, writePassCache } from "@/lib/passCache";
 
 export const Route = createFileRoute("/pass")({
   head: () => ({
@@ -127,7 +128,7 @@ function PassPage() {
   // is what "active" means; scans tells us whether it's been used yet.
   const fetchData = useCallback(async () => {
     if (!user) return;
-    const [{ data: b }, { data: s }] = await Promise.all([
+    const [{ data: b, error: bErr }, { data: s, error: sErr }] = await Promise.all([
       supabase
         .from("bookings")
         .select("kind,slot,service_date,pickup_stop")
@@ -138,9 +139,29 @@ function PassPage() {
         .eq("student_id", user.id)
         .in("service_date", fetchDates),
     ]);
+    // A failed/slow fetch must never wipe what's already on screen (it used
+    // to flip the page to "no booking yet" and hide the QR).
+    if (bErr || sErr) return;
     setBookings((b as Booking[]) ?? []);
     setScans((s as Scan[]) ?? []);
+    writePassCache({ uid: user.id, bookings: (b as Booking[]) ?? [], scans: (s as Scan[]) ?? [] });
   }, [user, fetchDates]);
+
+  // Paint from the local cache first (bookings, scans, last token), then let
+  // the network calls refresh it silently behind the same screen.
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    if (!user || hydratedRef.current) return;
+    hydratedRef.current = true;
+    const c = readPassCache(user.id);
+    if (!c) return;
+    if (c.bookings) setBookings((prev) => (prev.length ? prev : c.bookings!));
+    if (c.scans) setScans((prev) => (prev.length ? prev : c.scans!));
+    if (c.token) {
+      setToken((prev) => prev ?? c.token!.value);
+      setExpiresAt((prev) => prev ?? c.token!.expiresAt);
+    }
+  }, [user]);
 
   useEffect(() => {
     void fetchData();
@@ -189,9 +210,11 @@ function PassPage() {
         return;
       }
       const result = data as { token: string; expires_at: string };
+      const exp = new Date(result.expires_at).getTime();
       setToken(result.token);
-      setExpiresAt(new Date(result.expires_at).getTime());
+      setExpiresAt(exp);
       setTokenState("ready");
+      writePassCache({ uid: user.id, token: { value: result.token, expiresAt: exp } });
     } catch {
       if (attempt < RETRY_DELAYS_MS.length) {
         retryTimerRef.current = setTimeout(
@@ -291,6 +314,7 @@ function PassPage() {
   // QR, forever, rather than hiding the QR on any kind of timer.
   const findScan = (serviceDate: string, slot: string) =>
     scans.find((s) => s.service_date === serviceDate && s.slot === slot);
+  const tokenLive = tokenState === "ready" && !!expiresAt && expiresAt > now;
   const secondsLeft = expiresAt ? Math.max(0, Math.ceil((expiresAt - now) / 1000)) : null;
   const clockLabel = new Date(now).toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB", {
     hour: "2-digit",
@@ -307,7 +331,13 @@ function PassPage() {
             <p className="font-display font-semibold">Waleed &amp; Talaat</p>
             <p className="text-[11px] tracking-[0.25em] uppercase opacity-70">{t("pass.title")}</p>
           </div>
-          <Badge className="btn-gold ms-auto">{formatLocalizedDate(today, lang)}</Badge>
+          <span
+            role="status"
+            aria-label={tokenLive ? "synced" : "syncing"}
+            title={tokenLive ? "Synced" : "Syncing…"}
+            className={`ms-auto size-2.5 rounded-full ${tokenLive ? "bg-emerald-400" : "animate-pulse bg-amber-400"}`}
+          />
+          <Badge className="btn-gold">{formatLocalizedDate(today, lang)}</Badge>
         </div>
 
         <div className="flex items-center gap-4 p-6">

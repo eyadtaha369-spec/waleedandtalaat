@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { handleSupabaseProxy, isSupabaseProxyRequest } from "./lib/supabaseWorkerProxy";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -60,8 +61,36 @@ function withHtmlCacheHeaders(response: Response): Response {
   });
 }
 
+// Old-domain redirector: when PAGES_TARGET_URL is set (Worker env var), every
+// request is sent to the same path+query on the new host. Unset/empty/invalid
+// → serve the app normally, so a deploy can never break the site by itself.
+function redirectToPages(request: Request): Response | null {
+  const raw = typeof process !== "undefined" ? process.env?.["PAGES_TARGET_URL"] : undefined;
+  const target = raw?.trim();
+  if (!target) return null;
+  let to: URL;
+  try {
+    to = new URL(target);
+  } catch {
+    return null;
+  }
+  const url = new URL(request.url);
+  if (url.host === to.host) return null; // never redirect to ourselves
+  const safe = request.method === "GET" || request.method === "HEAD";
+  return new Response(null, {
+    status: safe ? 302 : 307, // 307 keeps the method/body for non-GET
+    headers: { location: to.origin + url.pathname + url.search, "cache-control": "no-store" },
+  });
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const redirect = redirectToPages(request);
+    if (redirect) return redirect;
+    // Supabase reverse proxy: handled first, before the SSR app is even loaded.
+    if (isSupabaseProxyRequest(new URL(request.url), env)) {
+      return handleSupabaseProxy(request, env);
+    }
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

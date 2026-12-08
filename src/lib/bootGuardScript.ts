@@ -4,7 +4,8 @@
 //  2. purge the runtime caches an earlier service worker created;
 //  3. if the app genuinely fails to boot, show an Arabic recovery screen
 //     that ALSO prints what went wrong (so a screenshot is diagnosable)
-//     — but only for definite failures or a very slow boot, never for a
+//     — shown as a NON-BLOCKING bottom bar (never a full-screen cover),
+//     and only for definite failures or a very slow boot, never for a
 //     stray runtime error from an extension / in-app browser.
 export const BOOT_GUARD_SCRIPT = `
 (function () {
@@ -57,9 +58,9 @@ export const BOOT_GUARD_SCRIPT = `
       if (w.__appReady) { shown = false; return; }
       el = d.createElement('div');
       el.setAttribute('dir', 'rtl');
-      el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#101c3a;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:Tahoma,Arial,sans-serif;overflow:auto';
+      el.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#101c3a;color:#fff;padding:14px 16px;text-align:center;font-family:Tahoma,Arial,sans-serif;box-shadow:0 -6px 24px rgba(0,0,0,.45);max-height:55vh;overflow:auto';
       var info = diag.length ? '<div dir="ltr" style="margin-top:16px;font:11px/1.5 monospace;opacity:.6;text-align:left;word-break:break-all;user-select:text">' + diag.join('<br>').replace(/</g, '&lt;') + '</div>' : '';
-      el.innerHTML = '<div style="max-width:340px"><div style="font-size:40px;margin-bottom:8px">\\uD83D\\uDE8C</div>' +
+      el.innerHTML = '<div style="max-width:340px"><div style="display:none">\\uD83D\\uDE8C</div>' +
         '<h1 style="font-size:20px;margin:0 0 8px">' + title + '</h1>' +
         '<p style="font-size:14px;opacity:.85;margin:0 0 18px;line-height:1.7">\\u0627\\u0644\\u0625\\u0646\\u062A\\u0631\\u0646\\u062A \\u0628\\u0637\\u064A\\u0621 \\u0623\\u0648 \\u062D\\u0635\\u0644 \\u062E\\u0644\\u0644 \\u0623\\u062B\\u0646\\u0627\\u0621 \\u0627\\u0644\\u062A\\u062D\\u0645\\u064A\\u0644. \\u0645\\u0645\\u0643\\u0646 \\u062A\\u0633\\u062A\\u0646\\u0649 \\u0634\\u0648\\u064A\\u0629 \\u0623\\u0648 \\u062A\\u0639\\u064A\\u062F \\u0627\\u0644\\u062A\\u062D\\u0645\\u064A\\u0644.</p>' +
         '<button id="__boot_wait" style="background:#d4a62a;color:#101c3a;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;display:block;width:100%;margin-bottom:10px">\\u0643\\u0645\\u0651\\u0644 \\u0627\\u0646\\u062A\\u0638\\u0627\\u0631</button>' +
